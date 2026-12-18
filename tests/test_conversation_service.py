@@ -1,0 +1,560 @@
+"""Tests for the UI-agnostic conversation service."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator, Sequence
+
+import pytest
+
+from larpy.config import DEFAULT_MODEL
+from larpy.conversation.service import ConversationService
+from larpy.errors import (
+    ConversationNotFoundError,
+    InvalidInputError,
+    ProviderConnectionError,
+    ProviderResponseError,
+    StorageError,
+)
+from larpy.models import (
+    ChatMessage,
+    Conversation,
+    ConversationSummary,
+    Role,
+    StoredMessage,
+    StreamComplete,
+    StreamEvent,
+    TextDelta,
+)
+from larpy.providers.base import ProviderCapabilities
+from larpy.storage.sqlite import SQLiteConversationStore
+from tests.conftest import FakeProvider, chunks_handler
+
+SYSTEM_PROMPT = "You are a test assistant."
+
+
+def make_service(
+    store: SQLiteConversationStore | ConversationStoreDouble,
+    provider: FakeProvider,
+    *,
+    model: str = DEFAULT_MODEL,
+    system_prompt: str = SYSTEM_PROMPT,
+) -> ConversationService:
+    return ConversationService(
+        store=store,
+        provider=provider,
+        model=model,
+        system_prompt=system_prompt,
+    )
+
+
+async def collect_turn(service: ConversationService, text: str) -> list[str]:
+    return [chunk async for chunk in service.stream_reply(text)]
+
+
+def stored_pairs(store: SQLiteConversationStore, conversation_id: int) -> list[tuple[Role, str]]:
+    return [(message.role, message.content) for message in store.get_messages(conversation_id)]
+
+
+async def test_first_turn_streams_and_persists(
+    store: SQLiteConversationStore, fake_provider: FakeProvider
+) -> None:
+    fake_provider.push(chunks_handler("Hello", " world"))
+    service = make_service(store, fake_provider)
+
+    chunks = await collect_turn(service, "Explain gravity")
+
+    assert chunks == ["Hello", " world"]
+    assert service.provider_name == "fake"
+    assert service.capabilities == ProviderCapabilities(
+        supports_streaming=True, supports_vision=False
+    )
+    conversation = service.conversation
+    assert conversation is not None
+    assert conversation.title == "Explain gravity"
+    assert service.messages == [
+        ChatMessage(Role.USER, "Explain gravity"),
+        ChatMessage(Role.ASSISTANT, "Hello world"),
+    ]
+    assert stored_pairs(store, conversation.id) == [
+        (Role.USER, "Explain gravity"),
+        (Role.ASSISTANT, "Hello world"),
+    ]
+    assert len(fake_provider.requests) == 1
+    request = fake_provider.requests[0]
+    assert request.model == DEFAULT_MODEL
+    assert request.messages == [
+        ChatMessage(Role.SYSTEM, SYSTEM_PROMPT),
+        ChatMessage(Role.USER, "Explain gravity"),
+    ]
+
+
+async def test_second_turn_includes_conversation_history(
+    store: SQLiteConversationStore, fake_provider: FakeProvider
+) -> None:
+    fake_provider.push(chunks_handler("First reply"))
+    fake_provider.push(chunks_handler("Second reply"))
+    service = make_service(store, fake_provider)
+
+    await collect_turn(service, "First question")
+    first_conversation = service.conversation
+    chunks = await collect_turn(service, "Second question")
+
+    assert chunks == ["Second reply"]
+    assert service.conversation is not None
+    assert first_conversation is not None
+    assert service.conversation.id == first_conversation.id
+    assert fake_provider.requests[1].messages == [
+        ChatMessage(Role.SYSTEM, SYSTEM_PROMPT),
+        ChatMessage(Role.USER, "First question"),
+        ChatMessage(Role.ASSISTANT, "First reply"),
+        ChatMessage(Role.USER, "Second question"),
+    ]
+    assert first_conversation is not None
+    assert stored_pairs(store, first_conversation.id) == [
+        (Role.USER, "First question"),
+        (Role.ASSISTANT, "First reply"),
+        (Role.USER, "Second question"),
+        (Role.ASSISTANT, "Second reply"),
+    ]
+
+
+async def test_empty_system_prompt_is_omitted(
+    store: SQLiteConversationStore, fake_provider: FakeProvider
+) -> None:
+    fake_provider.push(chunks_handler("ok"))
+    service = make_service(store, fake_provider, system_prompt="   ")
+
+    await collect_turn(service, "Hello")
+
+    assert fake_provider.requests[0].messages == [ChatMessage(Role.USER, "Hello")]
+
+
+async def test_user_text_is_trimmed_before_sending_and_storing(
+    store: SQLiteConversationStore, fake_provider: FakeProvider
+) -> None:
+    fake_provider.push(chunks_handler("ok"))
+    service = make_service(store, fake_provider)
+
+    await collect_turn(service, "  Hello there \n")
+
+    conversation = service.conversation
+    assert conversation is not None
+    assert conversation.title == "Hello there"
+    assert fake_provider.requests[0].messages[-1] == ChatMessage(Role.USER, "Hello there")
+    assert stored_pairs(store, conversation.id)[0] == (Role.USER, "Hello there")
+
+
+async def test_title_is_single_line_and_truncated(
+    store: SQLiteConversationStore, fake_provider: FakeProvider
+) -> None:
+    fake_provider.push(chunks_handler("ok"))
+    service = make_service(store, fake_provider)
+    text = "line one\nline two " + "word " * 30
+
+    await collect_turn(service, text)
+
+    conversation = service.conversation
+    assert conversation is not None
+    title = conversation.title
+    assert "\n" not in title
+    assert len(title) <= 60
+    assert title.endswith("...")
+    assert title.startswith("line one line two word")
+
+
+@pytest.mark.parametrize("text", ["", "   ", "\n\t "])
+async def test_empty_message_is_rejected_without_side_effects(
+    store: SQLiteConversationStore, fake_provider: FakeProvider, text: str
+) -> None:
+    service = make_service(store, fake_provider)
+
+    with pytest.raises(InvalidInputError):
+        await collect_turn(service, text)
+
+    assert fake_provider.requests == []
+    assert service.conversation is None
+    assert service.messages == []
+    assert store.list_conversations() == []
+
+
+async def test_provider_failure_before_output_keeps_user_message_only(
+    store: SQLiteConversationStore, fake_provider: FakeProvider
+) -> None:
+    fake_provider.push(chunks_handler(error=ProviderConnectionError("Network down")))
+    service = make_service(store, fake_provider)
+
+    with pytest.raises(ProviderConnectionError, match="Network down"):
+        await collect_turn(service, "Hello")
+
+    conversation = service.conversation
+    assert conversation is not None
+    assert conversation.title == "Hello"
+    assert service.messages == [ChatMessage(Role.USER, "Hello")]
+    assert stored_pairs(store, conversation.id) == [(Role.USER, "Hello")]
+
+
+async def test_provider_failure_mid_stream_does_not_persist_partial_reply(
+    store: SQLiteConversationStore, fake_provider: FakeProvider
+) -> None:
+    fake_provider.push(chunks_handler("Partial", error=ProviderConnectionError("dropped")))
+    fake_provider.push(chunks_handler("Complete"))
+    service = make_service(store, fake_provider)
+
+    received: list[str] = []
+    with pytest.raises(ProviderConnectionError, match="dropped"):
+        async for chunk in service.stream_reply("Hello"):
+            received.append(chunk)
+
+    assert received == ["Partial"]
+    conversation = service.conversation
+    assert conversation is not None
+    assert stored_pairs(store, conversation.id) == [(Role.USER, "Hello")]
+    assert service.messages == [ChatMessage(Role.USER, "Hello")]
+
+    result = await collect_turn(service, "Try again")
+
+    assert result == ["Complete"]
+    assert fake_provider.requests[1].messages == [
+        ChatMessage(Role.SYSTEM, SYSTEM_PROMPT),
+        ChatMessage(Role.USER, "Hello"),
+        ChatMessage(Role.USER, "Try again"),
+    ]
+    assert stored_pairs(store, conversation.id) == [
+        (Role.USER, "Hello"),
+        (Role.USER, "Try again"),
+        (Role.ASSISTANT, "Complete"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "chunks",
+    [
+        (),
+        ("",),
+        ("   ", "\n"),
+    ],
+)
+async def test_empty_model_reply_raises_and_is_not_persisted(
+    store: SQLiteConversationStore, fake_provider: FakeProvider, chunks: Sequence[str]
+) -> None:
+    fake_provider.push(chunks_handler(*chunks))
+    service = make_service(store, fake_provider)
+
+    with pytest.raises(ProviderResponseError, match="empty response"):
+        await collect_turn(service, "Hello")
+
+    conversation = service.conversation
+    assert conversation is not None
+    assert stored_pairs(store, conversation.id) == [(Role.USER, "Hello")]
+    assert service.messages == [ChatMessage(Role.USER, "Hello")]
+
+
+async def test_cancellation_mid_stream_does_not_persist_partial_reply(
+    store: SQLiteConversationStore,
+) -> None:
+    chunk_yielded = asyncio.Event()
+    handler_closed = False
+
+    async def hanging_handler(
+        messages: list[ChatMessage], model: str
+    ) -> AsyncIterator[StreamEvent]:
+        nonlocal handler_closed
+        try:
+            yield TextDelta("Partial")
+            chunk_yielded.set()
+            await asyncio.Event().wait()
+            yield StreamComplete()
+        finally:
+            handler_closed = True
+
+    provider = FakeProvider(hanging_handler)
+    service = make_service(store, provider)
+
+    received: list[str] = []
+
+    async def consume() -> None:
+        async for chunk in service.stream_reply("Hello"):
+            received.append(chunk)
+
+    task = asyncio.create_task(consume())
+    await asyncio.wait_for(chunk_yielded.wait(), timeout=2.0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert received == ["Partial"]
+    assert handler_closed
+    conversation = service.conversation
+    assert conversation is not None
+    assert stored_pairs(store, conversation.id) == [(Role.USER, "Hello")]
+    assert service.messages == [ChatMessage(Role.USER, "Hello")]
+
+    provider.push(chunks_handler("Recovered"))
+    assert await collect_turn(service, "Again") == ["Recovered"]
+    assert provider.requests[1].messages == [
+        ChatMessage(Role.SYSTEM, SYSTEM_PROMPT),
+        ChatMessage(Role.USER, "Hello"),
+        ChatMessage(Role.USER, "Again"),
+    ]
+
+
+async def test_start_new_keeps_previous_conversation_in_history(
+    store: SQLiteConversationStore, fake_provider: FakeProvider
+) -> None:
+    fake_provider.push(chunks_handler("A1"))
+    fake_provider.push(chunks_handler("A2"))
+    service = make_service(store, fake_provider)
+
+    await collect_turn(service, "First")
+    first = service.conversation
+    assert first is not None
+    service.start_new()
+
+    assert service.conversation is None
+    assert service.messages == []
+    assert [summary.conversation.id for summary in service.history()] == [first.id]
+
+    await collect_turn(service, "Second")
+    second = service.conversation
+    assert second is not None
+    assert second.id != first.id
+    assert second.title == "Second"
+    summaries = service.history()
+    assert [summary.conversation.id for summary in summaries] == [second.id, first.id]
+    assert [summary.message_count for summary in summaries] == [2, 2]
+    assert service.history(limit=1) == [summaries[0]]
+
+    loaded = service.load_conversation(first.id)
+    assert loaded == [
+        ChatMessage(Role.USER, "First"),
+        ChatMessage(Role.ASSISTANT, "A1"),
+    ]
+    assert service.conversation == first
+
+
+async def test_clear_current_deletes_conversation(
+    store: SQLiteConversationStore, fake_provider: FakeProvider
+) -> None:
+    fake_provider.push(chunks_handler("A1"))
+    service = make_service(store, fake_provider)
+    await collect_turn(service, "First")
+    conversation = service.conversation
+    assert conversation is not None
+
+    service.clear_current()
+
+    assert service.conversation is None
+    assert service.messages == []
+    assert service.history() == []
+    assert store.get_conversation(conversation.id) is None
+    assert store.get_messages(conversation.id) == []
+    service.clear_current()  # idempotent when there is no active conversation
+
+
+async def test_clear_after_start_new_does_not_delete_saved_conversation(
+    store: SQLiteConversationStore, fake_provider: FakeProvider
+) -> None:
+    fake_provider.push(chunks_handler("A1"))
+    service = make_service(store, fake_provider)
+    await collect_turn(service, "First")
+    service.start_new()
+
+    service.clear_current()
+
+    assert len(service.history()) == 1
+
+
+async def test_resume_latest_restores_most_recent_conversation(
+    store: SQLiteConversationStore, fake_provider: FakeProvider
+) -> None:
+    fake_provider.push(chunks_handler("A1"))
+    fake_provider.push(chunks_handler("A2"))
+    first_service = make_service(store, fake_provider)
+    await collect_turn(first_service, "First")
+    first_service.start_new()
+    await collect_turn(first_service, "Second")
+    second_conversation = first_service.conversation
+
+    resumed_service = make_service(store, fake_provider)
+    messages = resumed_service.resume_latest()
+
+    assert resumed_service.conversation == second_conversation
+    assert messages == [
+        ChatMessage(Role.USER, "Second"),
+        ChatMessage(Role.ASSISTANT, "A2"),
+    ]
+    assert resumed_service.messages == messages
+
+
+async def test_resume_latest_on_empty_store(
+    store: SQLiteConversationStore, fake_provider: FakeProvider
+) -> None:
+    service = make_service(store, fake_provider)
+    assert service.resume_latest() == []
+    assert service.conversation is None
+
+
+async def test_load_missing_conversation_raises_and_preserves_state(
+    store: SQLiteConversationStore, fake_provider: FakeProvider
+) -> None:
+    fake_provider.push(chunks_handler("A1"))
+    service = make_service(store, fake_provider)
+    await collect_turn(service, "First")
+
+    with pytest.raises(ConversationNotFoundError):
+        service.load_conversation(999)
+
+    assert service.conversation is not None
+    assert service.messages == [
+        ChatMessage(Role.USER, "First"),
+        ChatMessage(Role.ASSISTANT, "A1"),
+    ]
+
+
+async def test_load_overlarge_conversation_id_raises_not_found(
+    store: SQLiteConversationStore, fake_provider: FakeProvider
+) -> None:
+    service = make_service(store, fake_provider)
+
+    with pytest.raises(ConversationNotFoundError):
+        service.load_conversation(2**70)
+
+    assert service.conversation is None
+
+
+async def test_set_model_switches_model_for_subsequent_requests(
+    store: SQLiteConversationStore, fake_provider: FakeProvider
+) -> None:
+    fake_provider.push(chunks_handler("ok"))
+    service = make_service(store, fake_provider)
+
+    assert service.set_model("  other/model-v2  ") == "other/model-v2"
+    assert service.model == "other/model-v2"
+    await collect_turn(service, "Hello")
+
+    assert fake_provider.requests[0].model == "other/model-v2"
+
+
+@pytest.mark.parametrize("bad_model", ["", "   ", "has space", "line\nbreak", "m" * 201])
+async def test_invalid_model_switch_keeps_previous_model(
+    store: SQLiteConversationStore, fake_provider: FakeProvider, bad_model: str
+) -> None:
+    service = make_service(store, fake_provider)
+    with pytest.raises(InvalidInputError):
+        service.set_model(bad_model)
+    assert service.model == DEFAULT_MODEL
+
+
+def test_invalid_initial_model_raises(store: SQLiteConversationStore) -> None:
+    provider = FakeProvider()
+    with pytest.raises(InvalidInputError):
+        make_service(store, provider, model="bad model")
+
+
+async def test_aclose_closes_provider(
+    store: SQLiteConversationStore, fake_provider: FakeProvider
+) -> None:
+    service = make_service(store, fake_provider)
+    await service.aclose()
+    assert fake_provider.closed is True
+
+
+class ConversationStoreDouble:
+    """Wraps a real store and injects failures on selected ``add_message`` calls."""
+
+    def __init__(
+        self,
+        inner: SQLiteConversationStore,
+        *,
+        fail_on_add_calls: set[int] | None = None,
+        fail_on_delete: bool = False,
+    ) -> None:
+        self._inner = inner
+        self._fail_on_add_calls = fail_on_add_calls or set()
+        self._fail_on_delete = fail_on_delete
+        self.add_calls = 0
+        self.deleted_ids: list[int] = []
+
+    def create_conversation(self, title: str) -> Conversation:
+        return self._inner.create_conversation(title)
+
+    def get_conversation(self, conversation_id: int) -> Conversation | None:
+        return self._inner.get_conversation(conversation_id)
+
+    def get_latest_conversation(self) -> Conversation | None:
+        return self._inner.get_latest_conversation()
+
+    def list_conversations(self, limit: int = 20) -> list[ConversationSummary]:
+        return self._inner.list_conversations(limit=limit)
+
+    def add_message(self, conversation_id: int, role: Role, content: str) -> StoredMessage:
+        self.add_calls += 1
+        if self.add_calls in self._fail_on_add_calls:
+            raise StorageError("disk full")
+        return self._inner.add_message(conversation_id, role, content)
+
+    def get_messages(self, conversation_id: int) -> list[StoredMessage]:
+        return self._inner.get_messages(conversation_id)
+
+    def delete_conversation(self, conversation_id: int) -> bool:
+        self.deleted_ids.append(conversation_id)
+        if self._fail_on_delete:
+            raise StorageError("cannot delete")
+        return self._inner.delete_conversation(conversation_id)
+
+    def close(self) -> None:
+        self._inner.close()
+
+
+async def test_storage_failure_saving_first_user_message_cleans_up(
+    store: SQLiteConversationStore, fake_provider: FakeProvider
+) -> None:
+    flaky = ConversationStoreDouble(store, fail_on_add_calls={1})
+    service = make_service(flaky, fake_provider)
+
+    with pytest.raises(StorageError, match="disk full"):
+        await collect_turn(service, "Hello")
+
+    assert fake_provider.requests == []
+    assert service.conversation is None
+    assert service.messages == []
+    assert store.list_conversations() == []
+    assert len(flaky.deleted_ids) == 1
+
+
+async def test_storage_failure_saving_assistant_message_keeps_user_turn(
+    store: SQLiteConversationStore, fake_provider: FakeProvider
+) -> None:
+    fake_provider.push(chunks_handler("Reply"))
+    flaky = ConversationStoreDouble(store, fail_on_add_calls={2})
+    service = make_service(flaky, fake_provider)
+
+    received: list[str] = []
+    with pytest.raises(StorageError, match="disk full"):
+        async for chunk in service.stream_reply("Hello"):
+            received.append(chunk)
+
+    assert received == ["Reply"]
+    conversation = service.conversation
+    assert conversation is not None
+    assert stored_pairs(store, conversation.id) == [(Role.USER, "Hello")]
+    assert service.messages == [ChatMessage(Role.USER, "Hello")]
+
+
+async def test_storage_failure_saving_follow_up_user_message_skips_provider(
+    store: SQLiteConversationStore, fake_provider: FakeProvider
+) -> None:
+    fake_provider.push(chunks_handler("A1"))
+    flaky = ConversationStoreDouble(store, fail_on_add_calls={3})
+    service = make_service(flaky, fake_provider)
+    await collect_turn(service, "First")
+
+    with pytest.raises(StorageError, match="disk full"):
+        await collect_turn(service, "Second")
+
+    assert len(fake_provider.requests) == 1
+    assert service.messages == [
+        ChatMessage(Role.USER, "First"),
+        ChatMessage(Role.ASSISTANT, "A1"),
+    ]

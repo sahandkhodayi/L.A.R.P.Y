@@ -1,0 +1,189 @@
+# L.A.R.P.Y.
+
+A local, terminal-based personal AI system assistant powered by cloud LLM APIs.
+
+This repository currently contains the **Sprint 1 foundation**: a Textual chat
+interface that streams responses from an OpenAI-compatible provider
+(default: TokenRouter) and persists conversations in local SQLite. It is
+text-only, has no tools, and never executes model-generated code or commands.
+
+## Requirements
+
+- Python 3.11 or newer
+- A terminal (Windows Terminal / PowerShell on Windows, or any Linux/WSL shell)
+- An API key for an OpenAI-compatible chat-completions endpoint
+- No GPU or local model is required
+
+## Install
+
+### Windows (PowerShell)
+
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -e ".[dev]"
+```
+
+### WSL / Linux
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ".[dev]"
+```
+
+Omit `[dev]` if you only want to run the app.
+
+## Configure
+
+Copy `.env.example` to `.env` in the directory where you start L.A.R.P.Y. and
+fill in your key. Existing environment variables take precedence over `.env`.
+Never commit `.env`.
+
+Alternatively, set environment variables directly:
+
+```powershell
+# PowerShell
+$env:LARPY_API_KEY = "your-tokenrouter-api-key"
+larpy
+```
+
+```bash
+# WSL / Linux
+export LARPY_API_KEY="your-tokenrouter-api-key"
+larpy
+```
+
+| Variable | Required | Default | Purpose |
+| --- | --- | --- | --- |
+| `LARPY_API_KEY` | Yes | — | API key sent as `Authorization: Bearer ...`. Never logged or displayed. |
+| `LARPY_PROVIDER` | No | `openai_compatible` | Provider adapter. Currently only `openai_compatible` is implemented. |
+| `LARPY_BASE_URL` | No | `https://api.tokenrouter.com/v1` | Base URL of an OpenAI-compatible API (`POST {base_url}/chat/completions`). Plain `http://` is allowed for local gateways. |
+| `LARPY_MODEL` | No | `deepseek/deepseek-v4.1-flash-1214-free` | Model identifier. The configured TokenRouter free route is text-only. |
+| `LARPY_DB_PATH` | No | `~/.larpy/larpy.db` | SQLite database location. |
+| `LARPY_REQUEST_TIMEOUT` | No | `60` | Request timeout in seconds (greater than 0, at most 600). |
+| `LARPY_SYSTEM_PROMPT` | No | built-in prompt | Override the system prompt. Set it to an empty value to disable it. |
+
+## Run
+
+```bash
+larpy            # or: python -m larpy
+```
+
+On startup L.A.R.P.Y. resumes the most recently updated conversation. The
+previous conversation stays saved when you start a new one.
+
+### Commands
+
+| Command | Behavior |
+| --- | --- |
+| `/help` | Show available commands. |
+| `/new` | Start a new conversation; the current one stays in history. |
+| `/clear` | Permanently delete the current conversation from SQLite and clear the screen. |
+| `/history` | List recent conversations (up to 20) with id, local time, message count, and title. |
+| `/history <id>` | Load a saved conversation and continue it. |
+| `/model` | Show the provider, active model, and capabilities (streaming / text-only). |
+| `/model <model-id>` | Switch the model for the current session (not persisted). |
+| `/exit` | Quit (alias: `/quit`). |
+
+Press `Esc` while a reply is streaming to cancel it. Streaming is not saved as
+an assistant message if it is cancelled or fails partway; the partial text
+stays visible with a notice, and the user message remains in history.
+
+## Architecture
+
+```text
+src/larpy/
+  cli.py                 Entry point, .env loading, resource lifecycle
+  config.py              Environment parsing, validation, .env loader
+  errors.py              User-facing error hierarchy (no secrets in messages)
+  models.py              Provider-neutral messages, conversations, stream events
+  providers/
+    base.py              ChatProvider protocol + capability metadata
+    openai_compatible.py httpx client, SSE parsing, HTTP/network error mapping
+  conversation/
+    service.py           Active conversation, context assembly, streaming turn logic
+  storage/
+    base.py              ConversationStore protocol
+    sqlite.py            SQLite schema, CRUD, cascade delete (WAL mode)
+  ui/
+    commands.py          Slash-command parser (pure)
+    app.py               Textual app, widgets, commands, streaming worker
+```
+
+Key design decisions:
+
+- **Provider adapter boundary.** `ConversationService` only sees
+  `ChatProvider` events (`TextDelta`, `StreamComplete`) and `ProviderError`
+  subclasses. Gateway-specific SSE parsing, error status mapping, and
+  `Retry-After` handling live in `OpenAICompatibleProvider`. `ProviderCapabilities`
+  explicitly records `supports_vision=False`; a vision-capable provider can be
+  added later without touching conversation logic. The UI never sends images.
+- **Direct `httpx` instead of an SDK.** Streaming SSE parsing is small and
+  explicit, dependency weight stays low, and error mapping/redaction is under
+  our control. Redirects are not followed, so the API key is never forwarded
+  to another host.
+- **Error handling.** Network failures/timeouts raise `ProviderConnectionError`;
+  HTTP 401/403 raise `ProviderAuthError`; HTTP 429 raises
+  `ProviderRateLimitError` (with parsed `Retry-After`); malformed, empty,
+  incomplete, or non-2xx responses raise `ProviderResponseError`. Provider
+  error details are truncated, single-line, and redact the API key and bearer
+  tokens. No automatic retries are performed in this milestone.
+- **Persistence rules.** Conversations are created lazily with the first user
+  message (title taken from that message, max 60 characters). The user message
+  is saved before calling the provider; the assistant message is saved only
+  after a complete, non-empty stream. SQLite uses WAL mode with
+  `synchronous=NORMAL` for fast local commits.
+- **UI separation.** `LarpyApp` handles rendering, input, and slash commands;
+  `ConversationService` is UI-agnostic and fully tested without Textual.
+  User-supplied text and database-derived strings are rendered with Rich markup
+  disabled; assistant text is rendered with Textual's `Markdown` widget.
+- **Secrets.** The API key exists only in `Settings` (excluded from `repr`),
+  the provider's HTTP client headers, and environment variables. Error messages
+  never include request headers or the key.
+
+## Data and privacy
+
+- Conversations and messages are stored locally in SQLite at `LARPY_DB_PATH`
+  (default `~/.larpy/larpy.db`).
+- Message text in the active conversation is sent to the configured cloud
+  provider to generate replies. Nothing else (files, screen, notes) is read or
+  uploaded.
+- Do not put secrets in chat messages; they are stored in the local database
+  and sent to the configured provider.
+
+## Tests and checks
+
+```bash
+pytest
+ruff check src tests
+ruff format --check src tests
+mypy
+```
+
+Tests mock all HTTP calls with `httpx.MockTransport` and use in-memory fake
+providers for the service and UI; they require no API key or network access.
+
+## Current limitations
+
+- **Text-only.** The configured TokenRouter route is text-only. Vision,
+  screenshots, and OCR are intentionally not implemented; a separate
+  vision-capable provider is future work.
+- **No tools yet.** No file access, notes, research, shell, or GitHub tools.
+- **No context-size management.** Every message in the active conversation is
+  sent on each request; very long conversations may exceed the model's context
+  window and receive a provider error.
+- **No retry/backoff UI.** Rate-limit and transient network errors are shown to
+  the user; retrying is manual.
+- **Partial replies are not persisted.** Only the user message stays in history
+  after a failed or cancelled stream.
+- **Model switches are session-only.** `/model <id>` does not edit `.env` or
+  persist across restarts.
+- **Single local profile.** One SQLite database, no multi-user separation or
+  encryption at rest.
+- **Live gateway smoke test not yet run.** The test suite is fully mocked.
+  Verify the real TokenRouter route with a small prompt after setting
+  `LARPY_API_KEY`.
+- **Platform verification.** Developed and tested on Linux/WSL with Python
+  3.12; code targets Python 3.11+ and uses cross-platform libraries (`pathlib`,
+  Textual, SQLite, httpx), but has not yet been exercised on native Windows.
