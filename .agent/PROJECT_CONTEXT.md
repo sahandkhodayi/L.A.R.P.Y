@@ -13,14 +13,17 @@ It should help the user:
 
 ## Current model/API setup
 
-The user has access to the TokenRouter model route:
+The user has access to this TokenRouter route:
 - Model: `deepseek/deepseek-v4.1-flash-1214-free`
-- API base URL reported for this route: `https://api.tokenrouter.com/v1`
+- API base URL: `https://api.tokenrouter.com/v1`
+- Chat endpoint: `POST /v1/chat/completions`
 - API key: supplied by the user through TokenRouter; keep it in an environment variable such as `LARPY_API_KEY`.
 
-Do not confuse TokenRouter with the official DeepSeek API. The gateway's base URL, key, model ID, limits, and compatibility behavior are provider-specific. Keep all of them configurable and verify actual route behavior with a small integration smoke test.
+TokenRouter's current model detail page lists this exact free route as **Text** capability only, with OpenAI-compatible chat-completions and Responses API formats. Do not assume this route accepts images. Screen understanding must be designed behind a separate vision-capable model/provider configuration until an image-input route is explicitly verified. The official DeepSeek model family's vision support does not prove that this specific TokenRouter route exposes vision.
 
-The route is advertised as free, but availability, rate limits, image support, and tool-call behavior can be subject to gateway/model changes. Do not promise unlimited use or assume every feature works merely because the model family supports it.
+The route is advertised at $0 per 1M input/output tokens on its model page. This does not mean unlimited usage or guaranteed availability; check gateway limits and actual usage in the user's TokenRouter console.
+
+Do not confuse TokenRouter with the official DeepSeek API. The gateway's base URL, key, model ID, limits, and compatibility behavior are provider-specific. Keep all of them configurable and verify actual route behavior with a small integration smoke test.
 
 ## Hardware and runtime
 
