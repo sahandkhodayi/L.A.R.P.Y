@@ -174,6 +174,12 @@ async def test_streaming_message_is_persisted_and_rendered(
             ChatMessage(Role.SYSTEM, SYSTEM_PROMPT),
             ChatMessage(Role.USER, "Hi there"),
         ]
+        assistant_bubble = next(
+            child
+            for child in app.query_one("#chat-log", VerticalScroll).children
+            if "assistant-message" in child.classes
+        )
+        assert assistant_bubble.query_one(Markdown)._open_links is False  # type: ignore[attr-defined]
 
 
 async def test_streaming_is_visible_and_input_disabled_while_waiting(
@@ -543,6 +549,74 @@ async def test_history_with_overlarge_or_malformed_id_is_handled(
         assert "Usage: /history" in errors[1]
         assert status_text(app) == IDLE_STATUS
         assert app.focused is app.query_one("#prompt", Input)
+
+
+async def test_terminal_escapes_are_sanitized_when_rendered(
+    store: SQLiteConversationStore, fake_provider: FakeProvider
+) -> None:
+    fake_provider.push(chunks_handler("Safe ", "\x1b]52;c;c2VjcmV0\x07", " reply\x1b[2J"))
+    service = build_service(store, fake_provider)
+    app = LarpyApp(service)
+    raw_user = "hello \x1b[31mred\x1b]0;title\x07"
+    async with app.run_test(size=(100, 30)) as pilot:
+        await pilot.pause()
+        await submit(pilot, app, raw_user)
+        await wait_idle(pilot, app)
+
+        entries = chat_entries(app)
+        assert entries == [
+            ("user", "hello [31mred]0;title"),
+            ("assistant", "Safe ]52;c;c2VjcmV0 reply[2J"),
+        ]
+        for _, text in entries:
+            assert "\x1b" not in text
+            assert "\x07" not in text
+
+        # Raw message data is preserved locally; only display is sanitized.
+        assert service.conversation is not None
+        stored = store.get_messages(service.conversation.id)
+        assert stored[0].content == raw_user
+        assert "\x1b" in stored[1].content
+
+        await submit(pilot, app, "/history")
+        await pilot.pause()
+        listing = notice_texts(app)[-1]
+        assert "hello [31mred]0;title" in listing
+        assert "\x1b" not in listing
+        assert "\x07" not in listing
+
+
+async def test_shutting_down_app_during_stream_cancels_provider_stream(
+    store: SQLiteConversationStore,
+) -> None:
+    gate = asyncio.Event()
+    handler_closed = False
+
+    async def handler(messages: list[ChatMessage], model: str) -> AsyncIterator[StreamEvent]:
+        nonlocal handler_closed
+        try:
+            yield TextDelta("Partial")
+            await gate.wait()
+            yield StreamComplete(finish_reason="stop")
+        finally:
+            handler_closed = True
+
+    provider = FakeProvider(handler)
+    service = build_service(store, provider)
+    app = LarpyApp(service)
+    async with app.run_test(size=(100, 30)) as pilot:
+        await pilot.pause()
+        await submit(pilot, app, "Hello")
+        await wait_for(
+            pilot,
+            lambda: chat_entries(app) == [("user", "Hello"), ("assistant", "Partial")],
+        )
+        assert handler_closed is False
+
+    assert handler_closed is True
+    assert service.conversation is not None
+    assert [m.content for m in store.get_messages(service.conversation.id)] == ["Hello"]
+    gate.set()
 
 
 async def test_provider_error_shows_message_and_allows_retry(

@@ -58,7 +58,7 @@ larpy
 | --- | --- | --- | --- |
 | `LARPY_API_KEY` | Yes | — | API key sent as `Authorization: Bearer ...`. Never logged or displayed. |
 | `LARPY_PROVIDER` | No | `openai_compatible` | Provider adapter. Currently only `openai_compatible` is implemented. |
-| `LARPY_BASE_URL` | No | `https://api.tokenrouter.com/v1` | Base URL of an OpenAI-compatible API (`POST {base_url}/chat/completions`). Plain `http://` is allowed for local gateways. |
+| `LARPY_BASE_URL` | No | `https://api.tokenrouter.com/v1` | Base URL of an OpenAI-compatible API (`POST {base_url}/chat/completions`). Remote endpoints must use `https://`; plain `http://` is allowed only for loopback hosts (`localhost`, `127.0.0.0/8`, `::1`). |
 | `LARPY_MODEL` | No | `deepseek/deepseek-v4.1-flash-1214-free` | Model identifier. The configured TokenRouter free route is text-only. |
 | `LARPY_DB_PATH` | No | `~/.larpy/larpy.db` | SQLite database location. |
 | `LARPY_REQUEST_TIMEOUT` | No | `60` | Request timeout in seconds (greater than 0, at most 600). |
@@ -121,23 +121,27 @@ Key design decisions:
   added later without touching conversation logic. The UI never sends images.
 - **Direct `httpx` instead of an SDK.** Streaming SSE parsing is small and
   explicit, dependency weight stays low, and error mapping/redaction is under
-  our control. Redirects are not followed, so the API key is never forwarded
+  our control. Remote base URLs must use HTTPS; plain HTTP is accepted only for
+  loopback hosts. Redirects are not followed, so the API key is never forwarded
   to another host.
 - **Error handling.** Network failures/timeouts raise `ProviderConnectionError`;
   HTTP 401/403 raise `ProviderAuthError`; HTTP 429 raises
   `ProviderRateLimitError` (with parsed `Retry-After`); malformed, empty,
-  incomplete, or non-2xx responses raise `ProviderResponseError`. Provider
-  error details are truncated, single-line, and redact the API key and bearer
-  tokens. No automatic retries are performed in this milestone.
+  incomplete, non-streaming JSON error bodies, or non-2xx responses raise
+  `ProviderResponseError`. Provider error details are truncated, single-line,
+  and redact the API key and bearer tokens. No automatic retries are performed
+  in this milestone.
 - **Persistence rules.** Conversations are created lazily with the first user
   message (title taken from that message, max 60 characters). The user message
   is saved before calling the provider; the assistant message is saved only
   after a complete, non-empty stream. SQLite uses WAL mode with
-  `synchronous=NORMAL` for fast local commits.
+  `synchronous=NORMAL` for fast local commits and owner-only file permissions
+  on POSIX systems.
 - **UI separation.** `LarpyApp` handles rendering, input, and slash commands;
   `ConversationService` is UI-agnostic and fully tested without Textual.
-  User-supplied text and database-derived strings are rendered with Rich markup
-  disabled; assistant text is rendered with Textual's `Markdown` widget.
+  Untrusted text is stripped of terminal control sequences and bidi overrides,
+  Rich markup is disabled for literal text, and assistant Markdown links are
+  never opened automatically.
 - **Secrets.** The API key exists only in `Settings` (excluded from `repr`),
   the provider's HTTP client headers, and environment variables. Error messages
   never include request headers or the key.

@@ -64,9 +64,60 @@ def test_empty_system_prompt_disables_it() -> None:
     assert settings.system_prompt == ""
 
 
-def test_http_localhost_base_url_is_allowed() -> None:
-    settings = Settings.from_env(make_env(LARPY_BASE_URL="http://localhost:11434/v1/"))
-    assert settings.base_url == "http://localhost:11434/v1"
+@pytest.mark.parametrize(
+    ("raw_url", "expected"),
+    [
+        ("http://localhost:11434/v1/", "http://localhost:11434/v1"),
+        ("http://LOCALHOST:1234/v1", "http://LOCALHOST:1234/v1"),
+        ("http://127.0.0.1:8080/v1", "http://127.0.0.1:8080/v1"),
+        ("http://127.0.0.2/v1", "http://127.0.0.2/v1"),
+        ("http://127.1.2.3/v1", "http://127.1.2.3/v1"),
+        ("http://[::1]:11434/v1/", "http://[::1]:11434/v1"),
+        ("http://[0:0:0:0:0:0:0:1]/v1", "http://[0:0:0:0:0:0:0:1]/v1"),
+    ],
+)
+def test_http_loopback_base_urls_are_allowed(raw_url: str, expected: str) -> None:
+    settings = Settings.from_env(make_env(LARPY_BASE_URL=raw_url))
+    assert settings.base_url == expected
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://api.tokenrouter.com/v1",
+        "http://example.test/v1",
+        "http://localhost.evil.test/v1",
+        "http://127.0.0.1.evil.test/v1",
+        "http://10.0.0.1/v1",
+        "http://192.168.1.20/v1",
+        "http://0.0.0.0/v1",
+        "http://[::ffff:127.0.0.1]/v1",
+        "http://[2001:db8::1]/v1",
+        "http://2130706433/v1",
+        "http://localhost./v1",
+    ],
+)
+def test_plain_http_remote_base_urls_are_rejected(url: str) -> None:
+    with pytest.raises(ConfigError) as excinfo:
+        Settings.from_env(make_env(LARPY_BASE_URL=url))
+    message = str(excinfo.value)
+    assert "LARPY_BASE_URL" in message
+    assert "https://" in message
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://api.tokenrouter.com/v1",
+        "https://example.test:8443/v1",
+        "https://[2001:db8::1]/v1",
+        "https://localhost:8443/v1",
+        "https://127.0.0.1:8443/v1",
+    ],
+)
+def test_https_base_urls_are_allowed_for_any_valid_host(url: str) -> None:
+    settings = Settings.from_env(make_env(LARPY_BASE_URL=url))
+    assert settings.base_url == url
 
 
 def test_from_env_reads_process_environment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -158,6 +209,8 @@ def test_direct_construction_validates_and_normalizes() -> None:
         Settings(api_key="key", request_timeout=0)
     with pytest.raises(ConfigError):
         Settings(api_key="key", request_timeout=float("inf"))
+    with pytest.raises(ConfigError):
+        Settings(api_key="key", base_url="http://example.test/v1")
 
 
 def test_direct_construction_rejects_bool_timeout() -> None:

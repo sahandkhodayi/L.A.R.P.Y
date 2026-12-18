@@ -56,6 +56,7 @@ def test_missing_api_key_returns_configuration_error(
         ("LARPY_REQUEST_TIMEOUT", "abc", "LARPY_REQUEST_TIMEOUT"),
         ("LARPY_PROVIDER", "bogus", "LARPY_PROVIDER"),
         ("LARPY_BASE_URL", "ftp://example.test/v1", "LARPY_BASE_URL"),
+        ("LARPY_BASE_URL", "http://example.test/v1", "LARPY_BASE_URL"),
         ("LARPY_MODEL", "bad model", "LARPY_MODEL"),
     ],
 )

@@ -7,6 +7,7 @@ Network I/O is asynchronous; local SQLite calls are small enough to run inline.
 from __future__ import annotations
 
 import contextlib
+import os
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
@@ -54,10 +55,22 @@ def _to_iso(value: datetime) -> str:
 
 
 def _from_iso(value: str) -> datetime:
-    parsed = datetime.fromisoformat(value)
+    try:
+        parsed = datetime.fromisoformat(value)
+    except (TypeError, ValueError) as exc:
+        raise StorageError("The conversation database contains an invalid timestamp.") from exc
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=UTC)
     return parsed
+
+
+def _restrict_database_permissions(path: Path) -> None:
+    """Best-effort owner-only permissions for the database and its WAL sidecar files."""
+    if os.name != "posix":
+        return
+    for candidate in (path, Path(f"{path}-wal"), Path(f"{path}-shm")):
+        with contextlib.suppress(OSError):
+            candidate.chmod(0o600)
 
 
 def _storage_error(action: str, exc: sqlite3.Error) -> StorageError:
@@ -71,15 +84,17 @@ class SQLiteConversationStore:
         self._path = Path(path).expanduser()
         self._conn: sqlite3.Connection | None = None
         try:
-            self._path.parent.mkdir(parents=True, exist_ok=True)
+            self._path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             conn = sqlite3.connect(self._path)
             self._conn = conn
+            _restrict_database_permissions(self._path)
             conn.row_factory = sqlite3.Row
             conn.execute("PRAGMA foreign_keys = ON")
             conn.execute("PRAGMA busy_timeout = 5000")
             conn.execute("PRAGMA journal_mode = WAL")
             # WAL + NORMAL keeps commits fast while remaining crash-safe for local chat data.
             conn.execute("PRAGMA synchronous = NORMAL")
+            _restrict_database_permissions(self._path)
             row = conn.execute("PRAGMA user_version").fetchone()
             version = int(row[0]) if row is not None else 0
             if version > _SCHEMA_VERSION:
@@ -226,16 +241,7 @@ class SQLiteConversationStore:
             ).fetchall()
         except sqlite3.Error as exc:
             raise _storage_error("read messages", exc) from exc
-        return [
-            StoredMessage(
-                id=int(row["id"]),
-                conversation_id=int(row["conversation_id"]),
-                role=Role(row["role"]),
-                content=str(row["content"]),
-                created_at=_from_iso(str(row["created_at"])),
-            )
-            for row in rows
-        ]
+        return [_row_to_message(row) for row in rows]
 
     def delete_conversation(self, conversation_id: int) -> bool:
         conn = self._connection()
@@ -262,4 +268,18 @@ def _row_to_conversation(row: sqlite3.Row) -> Conversation:
         title=str(row["title"]),
         created_at=_from_iso(str(row["created_at"])),
         updated_at=_from_iso(str(row["updated_at"])),
+    )
+
+
+def _row_to_message(row: sqlite3.Row) -> StoredMessage:
+    try:
+        role = Role(row["role"])
+    except ValueError as exc:
+        raise StorageError("The conversation database contains an invalid message role.") from exc
+    return StoredMessage(
+        id=int(row["id"]),
+        conversation_id=int(row["conversation_id"]),
+        role=role,
+        content=str(row["content"]),
+        created_at=_from_iso(str(row["created_at"])),
     )

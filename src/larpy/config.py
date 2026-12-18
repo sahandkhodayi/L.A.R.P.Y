@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import math
 import os
 import re
@@ -27,6 +28,7 @@ MAX_REQUEST_TIMEOUT = 600.0
 
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
 _ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_LOOPBACK_HOSTNAMES = frozenset({"localhost"})
 _MAX_MODEL_LENGTH = 200
 _MAX_API_KEY_LENGTH = 4096
 _TIMEOUT_RANGE_MESSAGE = (
@@ -48,7 +50,23 @@ def _validate_provider(value: str) -> str:
     return normalized
 
 
-def _validate_base_url(value: str) -> str:
+def _is_loopback_host(hostname: str) -> bool:
+    """Return True only for explicitly supported loopback hosts."""
+    host = hostname.lower()
+    if host in _LOOPBACK_HOSTNAMES:
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def validate_base_url(value: str) -> str:
+    """Validate and normalize a provider base URL.
+
+    Remote endpoints must use HTTPS. Plain HTTP is permitted only for loopback
+    hosts (``localhost``, ``127.0.0.0/8``, and ``::1``).
+    """
     raw = value.strip()
     if not raw or _CONTROL_CHAR_RE.search(raw) or any(ch.isspace() for ch in raw):
         raise ConfigError("LARPY_BASE_URL must be a valid http(s) URL without spaces.")
@@ -57,12 +75,18 @@ def _validate_base_url(value: str) -> str:
         _ = parts.port
     except ValueError as exc:
         raise ConfigError("LARPY_BASE_URL must be a valid http(s) URL.") from exc
-    if parts.scheme not in ("http", "https") or not parts.hostname:
+    hostname = parts.hostname
+    if parts.scheme not in ("http", "https") or not hostname:
         raise ConfigError("LARPY_BASE_URL must be an absolute http:// or https:// URL.")
     if parts.username is not None or parts.password is not None:
         raise ConfigError("LARPY_BASE_URL must not contain embedded credentials.")
     if parts.query or parts.fragment:
         raise ConfigError("LARPY_BASE_URL must not contain a query string or fragment.")
+    if parts.scheme == "http" and not _is_loopback_host(hostname):
+        raise ConfigError(
+            "LARPY_BASE_URL must use https:// for remote hosts. Plain http:// is only "
+            "allowed for loopback addresses (localhost, 127.0.0.0/8, or ::1)."
+        )
     return raw.rstrip("/")
 
 
@@ -130,7 +154,7 @@ class Settings:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "provider", _validate_provider(self.provider))
-        object.__setattr__(self, "base_url", _validate_base_url(self.base_url))
+        object.__setattr__(self, "base_url", validate_base_url(self.base_url))
         object.__setattr__(self, "model", _validate_model_id(self.model))
         object.__setattr__(self, "api_key", _validate_api_key(self.api_key))
         object.__setattr__(self, "db_path", _validate_db_path(self.db_path))

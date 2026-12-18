@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
+import stat
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -192,6 +194,52 @@ def test_out_of_range_ids_do_not_overflow(store: SQLiteConversationStore) -> Non
     assert reloaded.id == conversation.id
     assert reloaded.title == "Chat"
     assert [m.content for m in store.get_messages(conversation.id)] == ["Hello"]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file permissions only")
+def test_database_files_use_owner_only_permissions(tmp_path: Path) -> None:
+    db_path = tmp_path / "private" / "larpy.db"
+    store = SQLiteConversationStore(db_path)
+    try:
+        conversation = store.create_conversation("Chat")
+        store.add_message(conversation.id, Role.USER, "private message")
+        assert stat.S_IMODE(db_path.parent.stat().st_mode) == 0o700
+        assert stat.S_IMODE(db_path.stat().st_mode) == 0o600
+        for suffix in ("-wal", "-shm"):
+            sidecar = Path(f"{db_path}{suffix}")
+            if sidecar.exists():
+                assert stat.S_IMODE(sidecar.stat().st_mode) == 0o600
+    finally:
+        store.close()
+
+
+def test_permissions_are_tightened_for_existing_database(tmp_path: Path) -> None:
+    if os.name != "posix":
+        pytest.skip("POSIX file permissions only")
+    db_path = tmp_path / "larpy.db"
+    store = SQLiteConversationStore(db_path)
+    store.close()
+    db_path.chmod(0o644)
+
+    reopened = SQLiteConversationStore(db_path)
+    try:
+        assert stat.S_IMODE(db_path.stat().st_mode) == 0o600
+    finally:
+        reopened.close()
+
+
+def test_corrupt_row_data_raises_storage_error(store: SQLiteConversationStore) -> None:
+    conversation = store.create_conversation("Chat")
+    store.add_message(conversation.id, Role.USER, "Hello")
+    raw = sqlite3.connect(store.path)
+    try:
+        raw.execute("UPDATE messages SET created_at = 'not-a-timestamp'")
+        raw.commit()
+    finally:
+        raw.close()
+
+    with pytest.raises(StorageError, match="invalid timestamp"):
+        store.get_messages(conversation.id)
 
 
 def test_newer_schema_version_is_rejected(tmp_path: Path) -> None:

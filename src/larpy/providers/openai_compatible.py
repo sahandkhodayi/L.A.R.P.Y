@@ -18,6 +18,7 @@ from typing import Any
 
 import httpx
 
+from larpy.config import validate_base_url
 from larpy.errors import (
     ProviderAuthError,
     ProviderConnectionError,
@@ -30,6 +31,7 @@ from larpy.providers.base import ProviderCapabilities
 
 _MAX_DETAIL_LENGTH = 300
 _MAX_BODY_BYTES = 8192
+_MAX_PROBE_CHARS = 4096
 _BEARER_RE = re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]+")
 
 
@@ -85,10 +87,19 @@ def _parse_retry_after(value: str | None) -> float | None:
     return max(0.0, seconds)
 
 
-async def _iter_sse_data(response: httpx.Response) -> AsyncIterator[str]:
-    """Yield ``data`` payloads from a server-sent-events response body."""
+async def _iter_sse_data(response: httpx.Response, probe: list[str]) -> AsyncIterator[str]:
+    """Yield ``data`` payloads from a server-sent-events response body.
+
+    Until the first ``data:`` field appears, raw lines are collected into
+    ``probe`` (bounded) so non-SSE error bodies can be reported usefully.
+    """
     data_lines: list[str] = []
+    saw_data = False
+    probe_size = 0
     async for line in response.aiter_lines():
+        if not saw_data and probe_size < _MAX_PROBE_CHARS:
+            probe.append(line)
+            probe_size += len(line) + 1
         if line == "":
             if data_lines:
                 yield "\n".join(data_lines)
@@ -101,6 +112,9 @@ async def _iter_sse_data(response: httpx.Response) -> AsyncIterator[str]:
         if field != "data":
             # Ignore event:, id:, and retry: fields for chat-completion chunks.
             continue
+        if not saw_data:
+            saw_data = True
+            probe.clear()
         if value.startswith(" "):
             value = value[1:]
         data_lines.append(value)
@@ -119,12 +133,13 @@ class OpenAICompatibleProvider:
         timeout: float = 60.0,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
-        self._base_url = base_url.rstrip("/")
+        self._base_url = validate_base_url(base_url)
         self._api_key = api_key
         self._capabilities = ProviderCapabilities(supports_streaming=True, supports_vision=False)
         self._client = httpx.AsyncClient(
             timeout=httpx.Timeout(timeout),
             transport=transport,
+            follow_redirects=False,
             headers={
                 "Authorization": f"Bearer {api_key}",
                 "Accept": "text/event-stream",
@@ -153,6 +168,7 @@ class OpenAICompatibleProvider:
         received_text = False
         finish_reason: str | None = None
         saw_done = False
+        probe: list[str] = []
 
         try:
             async with self._client.stream("POST", url, json=payload) as response:
@@ -160,7 +176,7 @@ class OpenAICompatibleProvider:
                     body = await response.aread()
                     raise self._error_for_status(response, body)
 
-                async for data in _iter_sse_data(response):
+                async for data in _iter_sse_data(response, probe):
                     if data == "[DONE]":
                         saw_done = True
                         break
@@ -183,12 +199,25 @@ class OpenAICompatibleProvider:
             ) from exc
 
         if not received_text:
+            error_detail = self._stream_error_detail(probe)
+            if error_detail is not None:
+                raise ProviderResponseError(
+                    f"Provider returned an error instead of an event stream: {error_detail}"
+                )
             raise ProviderResponseError("The provider returned an empty or non-streaming response.")
         if not saw_done and finish_reason is None:
             raise ProviderResponseError(
                 "The provider stream ended before the response was complete."
             )
         yield StreamComplete(finish_reason=finish_reason)
+
+    def _stream_error_detail(self, probe_lines: list[str]) -> str | None:
+        text = "\n".join(probe_lines).strip()
+        if not text:
+            return None
+        payload = _try_parse_json(text)
+        detail = _error_message_from_payload(payload)
+        return None if detail is None else self._sanitize_detail(detail)
 
     def _parse_chunk(self, data: str) -> _StreamChunk:
         parsed = _try_parse_json(data)

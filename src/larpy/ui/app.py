@@ -17,6 +17,7 @@ from larpy.conversation.service import ConversationService
 from larpy.errors import InvalidInputError, LarpyError
 from larpy.models import ChatMessage, Role
 from larpy.ui.commands import HELP_TEXT, ChatInput, SlashCommand, parse_input
+from larpy.ui.text import sanitize_terminal_text
 
 IDLE_STATUS = "Ready  |  /help for commands"
 STREAMING_STATUS = "Streaming... (Esc to cancel)"
@@ -25,14 +26,22 @@ STREAMING_STATUS = "Streaming... (Esc to cancel)"
 def _make_user_message(content: str) -> Vertical:
     return Vertical(
         Static("You", classes="message-label user-label"),
-        Static(content, markup=False, classes="message-body user-body"),
+        Static(
+            sanitize_terminal_text(content),
+            markup=False,
+            classes="message-body user-body",
+        ),
         classes="message user-message",
     )
 
 
 def _make_assistant_message(content: str) -> tuple[Vertical, Markdown]:
     # Links from untrusted model output are rendered but never opened automatically.
-    body = Markdown(content, classes="message-body assistant-body", open_links=False)
+    body = Markdown(
+        sanitize_terminal_text(content),
+        classes="message-body assistant-body",
+        open_links=False,
+    )
     container = Vertical(
         Static("L.A.R.P.Y.", classes="message-label assistant-label"),
         body,
@@ -190,14 +199,15 @@ class LarpyApp(App[None]):
         reply_saved = False
         try:
             async for delta in self._service.stream_reply(text):
-                if not delta:
+                clean_delta = sanitize_terminal_text(delta)
+                if not clean_delta:
                     continue
                 if markdown_stream is None:
                     container, body = _make_assistant_message("")
                     await log.mount(container)
                     markdown_stream = Markdown.get_stream(body)
                 received_any = True
-                await markdown_stream.write(delta)
+                await markdown_stream.write(clean_delta)
                 self._scroll_to_bottom()
             # The service persists the assistant message before the generator finishes.
             reply_saved = True
@@ -342,11 +352,11 @@ class LarpyApp(App[None]):
     async def _add_notice(self, text: str, *, error: bool = False) -> None:
         log = self.query_one("#chat-log", VerticalScroll)
         classes = "notice error" if error else "notice"
-        await log.mount(Static(text, markup=False, classes=classes))
+        await log.mount(Static(sanitize_terminal_text(text), markup=False, classes=classes))
         self._scroll_to_bottom()
 
     def _set_status(self, text: str) -> None:
-        self.query_one("#status-bar", Static).update(text)
+        self.query_one("#status-bar", Static).update(sanitize_terminal_text(text))
 
     def _update_title(self) -> None:
         conversation = self._service.conversation
@@ -354,7 +364,9 @@ class LarpyApp(App[None]):
             f"conversation #{conversation.id}" if conversation is not None else "new conversation"
         )
         self.query_one("#title-bar", Static).update(
-            f" L.A.R.P.Y.  |  model: {self._service.model}  |  {conversation_label}"
+            sanitize_terminal_text(
+                f" L.A.R.P.Y.  |  model: {self._service.model}  |  {conversation_label}"
+            )
         )
 
     def _set_streaming(self, streaming: bool) -> None:

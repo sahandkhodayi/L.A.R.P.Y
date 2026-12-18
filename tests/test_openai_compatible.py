@@ -11,6 +11,7 @@ import httpx
 import pytest
 
 from larpy.errors import (
+    ConfigError,
     ProviderAuthError,
     ProviderConnectionError,
     ProviderError,
@@ -162,6 +163,18 @@ async def stream_error(
         return events, excinfo.value
     finally:
         await provider.aclose()
+
+
+def test_provider_rejects_plain_http_remote_base_url() -> None:
+    with pytest.raises(ConfigError) as excinfo:
+        OpenAICompatibleProvider(
+            base_url="http://api.tokenrouter.com/v1",
+            api_key=API_KEY,
+            transport=httpx.MockTransport(lambda request: httpx.Response(500)),
+        )
+    message = str(excinfo.value)
+    assert "https://" in message
+    assert API_KEY not in message
 
 
 async def test_streams_text_and_sends_openai_compatible_request() -> None:
@@ -551,6 +564,48 @@ async def test_closing_generator_early_closes_response_stream() -> None:
         first = await generator.__anext__()
         assert first == TextDelta("one")
         await generator.aclose()
+        assert stream.closed
+    finally:
+        await provider.aclose()
+
+
+async def test_json_error_with_2xx_status_is_mapped_and_redacted() -> None:
+    body = json.dumps({"error": {"message": f"Model not found for {API_KEY}"}})
+    provider = content_provider(body, headers={"content-type": "application/json"})
+    events, error = await stream_error(provider)
+    assert events == []
+    assert type(error) is ProviderResponseError
+    message = str(error)
+    assert "Model not found for [REDACTED]" in message
+    assert "error instead of an event stream" in message
+    assert API_KEY not in message
+
+
+async def test_json_error_body_does_not_depend_on_content_type() -> None:
+    body = json.dumps({"detail": f"Quota exceeded for {API_KEY}"})
+    provider = content_provider(body)
+    _, error = await stream_error(provider)
+    assert type(error) is ProviderResponseError
+    assert "Quota exceeded for [REDACTED]" in str(error)
+    assert API_KEY not in str(error)
+
+
+async def test_non_error_json_response_with_2xx_status_is_reported() -> None:
+    body = json.dumps({"choices": [{"message": {"role": "assistant", "content": "hi"}}]})
+    provider = content_provider(body, headers={"content-type": "application/json"})
+    events, error = await stream_error(provider)
+    assert events == []
+    assert type(error) is ProviderResponseError
+    assert "empty or non-streaming" in str(error)
+
+
+async def test_malformed_chunk_closes_response_stream() -> None:
+    stream = ChunkStream([b"data: not-json\n\n", DONE.encode("utf-8")])
+    provider = stream_provider(stream)
+    try:
+        with pytest.raises(ProviderResponseError):
+            async for _ in provider.stream_chat([ChatMessage(Role.USER, "hi")], model=MODEL):
+                pass
         assert stream.closed
     finally:
         await provider.aclose()
