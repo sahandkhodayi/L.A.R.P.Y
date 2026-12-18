@@ -460,6 +460,34 @@ async def test_aclose_closes_provider(
     assert fake_provider.closed is True
 
 
+async def test_long_conversation_keeps_full_history(
+    store: SQLiteConversationStore,
+) -> None:
+    provider = FakeProvider()
+    service = make_service(store, provider)
+    turns = 80
+    for index in range(turns):
+        provider.push(chunks_handler(f"reply {index}"))
+        user_text = f"question {index} " + "x" * 100
+        assert await collect_turn(service, user_text) == [f"reply {index}"]
+
+    conversation = service.conversation
+    assert conversation is not None
+    assert len(store.get_messages(conversation.id)) == turns * 2
+
+    last_request = provider.requests[-1]
+    assert len(last_request.messages) == 1 + (turns - 1) * 2 + 1
+    assert last_request.messages[0] == ChatMessage(Role.SYSTEM, SYSTEM_PROMPT)
+    assert last_request.messages[-1].role is Role.USER
+    assert last_request.messages[-1].content.startswith(f"question {turns - 1} ")
+
+    resumed_service = make_service(store, FakeProvider())
+    resumed = resumed_service.resume_latest()
+    assert len(resumed) == turns * 2
+    assert resumed[0].content.startswith("question 0 ")
+    assert resumed[-1] == ChatMessage(Role.ASSISTANT, f"reply {turns - 1}")
+
+
 class ConversationStoreDouble:
     """Wraps a real store and injects failures on selected ``add_message`` calls."""
 

@@ -66,13 +66,17 @@ class ChunkStream(httpx.AsyncByteStream):
         *,
         error_after: BaseException | None = None,
         gate: asyncio.Event | None = None,
+        started: asyncio.Event | None = None,
     ) -> None:
         self._chunks = list(chunks)
         self._error_after = error_after
         self._gate = gate
+        self._started = started
         self.closed = False
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
+        if self._started is not None:
+            self._started.set()
         for chunk in self._chunks:
             yield chunk
         if self._error_after is not None:
@@ -103,6 +107,7 @@ def content_provider(
     *,
     status: int = 200,
     headers: dict[str, str] | None = None,
+    api_key: str = API_KEY,
 ) -> OpenAICompatibleProvider:
     payload = body.encode("utf-8") if isinstance(body, str) else body
 
@@ -111,7 +116,7 @@ def content_provider(
             status, headers=headers or SSE_HEADERS, content=payload, request=request
         )
 
-    return make_provider(handler)
+    return make_provider(handler, api_key=api_key)
 
 
 def stream_provider(stream: ChunkStream) -> OpenAICompatibleProvider:
@@ -125,6 +130,8 @@ def status_provider(
     status: int,
     body: str = "",
     headers: dict[str, str] | None = None,
+    *,
+    api_key: str = API_KEY,
 ) -> tuple[OpenAICompatibleProvider, list[httpx.Request]]:
     captured: list[httpx.Request] = []
 
@@ -132,7 +139,7 @@ def status_provider(
         captured.append(request)
         return httpx.Response(status, headers=headers or {}, content=body.encode("utf-8"))
 
-    return make_provider(handler), captured
+    return make_provider(handler, api_key=api_key), captured
 
 
 async def collect_events(
@@ -240,6 +247,19 @@ async def test_local_http_base_url_is_supported() -> None:
     events = await collect_events(provider)
     assert events == [TextDelta("ok"), StreamComplete(finish_reason=None)]
     assert str(captured[0].url) == "http://localhost:11434/v1/chat/completions"
+
+
+async def test_utf8_bom_at_start_of_stream_is_ignored() -> None:
+    body = "\ufeff" + chunk_event(role="assistant", content="ok") + DONE
+    provider = content_provider(body.encode("utf-8"))
+    events = await collect_events(provider)
+    assert events == [TextDelta("ok"), StreamComplete(finish_reason=None)]
+
+
+async def test_done_sentinel_tolerates_surrounding_whitespace() -> None:
+    provider = content_provider(chunk_event("ok") + "data:  [DONE]  \n\n")
+    events = await collect_events(provider)
+    assert events == [TextDelta("ok"), StreamComplete(finish_reason=None)]
 
 
 async def test_handles_byte_splits_crlf_comments_and_unicode() -> None:
@@ -489,6 +509,7 @@ async def test_connection_drop_mid_stream_keeps_partial_text_and_raises() -> Non
             "ended before",
         ),
         ("data: \n\n", "malformed"),
+        ("data\n\n", "malformed"),
     ],
 )
 async def test_malformed_stream_chunks_raise_response_error(
@@ -606,6 +627,86 @@ async def test_malformed_chunk_closes_response_stream() -> None:
         with pytest.raises(ProviderResponseError):
             async for _ in provider.stream_chat([ChatMessage(Role.USER, "hi")], model=MODEL):
                 pass
+        assert stream.closed
+    finally:
+        await provider.aclose()
+
+
+async def test_deeply_nested_json_is_reported_as_malformed() -> None:
+    body = 'data: {"nested":' + "[" * 10_000 + "]" * 10_000 + "}\n\n"
+    provider = content_provider(body)
+    events, error = await stream_error(provider)
+    assert events == []
+    assert type(error) is ProviderResponseError
+    assert "malformed" in str(error)
+
+
+async def test_undecodable_response_body_raises_response_error() -> None:
+    headers = {**SSE_HEADERS, "content-encoding": "gzip"}
+    provider = content_provider(b"this is not gzip data", headers=headers)
+    events, error = await stream_error(provider)
+    assert events == []
+    assert type(error) is ProviderResponseError
+    assert "decode" in str(error)
+
+
+TRICKY_API_KEY = "sk-test+key/with=chars[1]%weird"
+
+
+@pytest.mark.parametrize("status", [401, 403, 429, 500])
+async def test_tricky_api_key_is_redacted_from_status_errors(status: int) -> None:
+    body = json.dumps(
+        {
+            "error": {
+                "message": (
+                    f"Rejected key {TRICKY_API_KEY} / Authorization: Bearer {TRICKY_API_KEY}"
+                )
+            }
+        }
+    )
+    provider, _ = status_provider(status, body, api_key=TRICKY_API_KEY)
+    _, error = await stream_error(provider)
+    message = str(error)
+    assert TRICKY_API_KEY not in message
+    assert TRICKY_API_KEY not in repr(error)
+    assert "[REDACTED]" in message
+
+
+async def test_tricky_api_key_is_redacted_from_stream_and_2xx_json_errors() -> None:
+    sse_body = f'data: {{"error": {{"message": "bad {TRICKY_API_KEY}"}}}}\n\n'
+    provider = content_provider(sse_body, api_key=TRICKY_API_KEY)
+    _, error = await stream_error(provider)
+    assert TRICKY_API_KEY not in str(error)
+    assert "[REDACTED]" in str(error)
+
+    json_body = json.dumps({"error": {"message": f"bad {TRICKY_API_KEY}"}})
+    provider = content_provider(
+        json_body,
+        headers={"content-type": "application/json"},
+        api_key=TRICKY_API_KEY,
+    )
+    _, error = await stream_error(provider)
+    assert TRICKY_API_KEY not in str(error)
+    assert "[REDACTED]" in str(error)
+
+
+async def test_cancellation_before_first_chunk_closes_stream() -> None:
+    started = asyncio.Event()
+    stream = ChunkStream([], gate=asyncio.Event(), started=started)
+    provider = stream_provider(stream)
+    received: list[StreamEvent] = []
+
+    async def consume() -> None:
+        async for event in provider.stream_chat([ChatMessage(Role.USER, "hi")], model=MODEL):
+            received.append(event)
+
+    try:
+        task = asyncio.create_task(consume())
+        await asyncio.wait_for(started.wait(), timeout=2.0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert received == []
         assert stream.closed
     finally:
         await provider.aclose()

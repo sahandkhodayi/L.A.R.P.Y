@@ -44,7 +44,7 @@ class _StreamChunk:
 def _try_parse_json(text: str) -> Any:
     try:
         return json.loads(text)
-    except (json.JSONDecodeError, TypeError):
+    except (json.JSONDecodeError, TypeError, RecursionError):
         return None
 
 
@@ -96,7 +96,12 @@ async def _iter_sse_data(response: httpx.Response, probe: list[str]) -> AsyncIte
     data_lines: list[str] = []
     saw_data = False
     probe_size = 0
+    first_line = True
     async for line in response.aiter_lines():
+        if first_line:
+            first_line = False
+            if line.startswith("\ufeff"):
+                line = line[1:]
         if not saw_data and probe_size < _MAX_PROBE_CHARS:
             probe.append(line)
             probe_size += len(line) + 1
@@ -177,7 +182,7 @@ class OpenAICompatibleProvider:
                     raise self._error_for_status(response, body)
 
                 async for data in _iter_sse_data(response, probe):
-                    if data == "[DONE]":
+                    if data.strip() == "[DONE]":
                         saw_done = True
                         break
                     chunk = self._parse_chunk(data)

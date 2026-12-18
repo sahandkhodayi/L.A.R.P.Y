@@ -779,6 +779,137 @@ async def test_exit_command_exits_the_app(
         assert app.return_code == 0
 
 
+async def test_terminal_escape_sequences_split_across_chunks_are_never_rendered(
+    store: SQLiteConversationStore, fake_provider: FakeProvider
+) -> None:
+    fake_provider.push(chunks_handler("A", "\x1b", "]52;c;c2VjcmV0", "\x07", "B", "\x9b", "31mC"))
+    service = build_service(store, fake_provider)
+    app = LarpyApp(service)
+    async with app.run_test(size=(100, 30)) as pilot:
+        await pilot.pause()
+        await submit(pilot, app, "Hello")
+        await wait_idle(pilot, app)
+
+        entries = chat_entries(app)
+        assert entries == [
+            ("user", "Hello"),
+            ("assistant", "A]52;c;c2VjcmV0B31mC"),
+        ]
+        for _, text in entries:
+            assert all(ord(ch) >= 32 or ch in "\n\t" for ch in text)
+            assert "\x9b" not in text
+            assert "\x07" not in text
+
+        assert service.conversation is not None
+        conversation_id = service.conversation.id
+        assert [m.content for m in store.get_messages(conversation_id)] == [
+            "Hello",
+            "A\x1b]52;c;c2VjcmV0\x07B\x9b31mC",
+        ]
+
+        await submit(pilot, app, "/new")
+        await pilot.pause()
+        await submit(pilot, app, f"/history {conversation_id}")
+        await pilot.pause()
+        assert chat_entries(app) == entries
+
+
+async def test_malicious_markdown_and_links_are_never_opened(
+    store: SQLiteConversationStore,
+    fake_provider: FakeProvider,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    malicious_markdown = (
+        "[click](https://evil.example/phish) "
+        "[js](javascript:alert(1)) "
+        "![tracker](https://evil.example/pixel.png) "
+        "<script>alert('x')</script> "
+        "[reference][1]\n\n"
+        "[1]: https://evil.example/ref"
+    )
+    fake_provider.push(chunks_handler(malicious_markdown))
+    service = build_service(store, fake_provider)
+    app = LarpyApp(service)
+    opened: list[str] = []
+    monkeypatch.setattr(app, "open_url", lambda url: opened.append(url))
+    async with app.run_test(size=(100, 30)) as pilot:
+        await pilot.pause()
+        await submit(pilot, app, "Hello")
+        await wait_idle(pilot, app)
+
+        entries = chat_entries(app)
+        assert entries[1] == ("assistant", malicious_markdown)
+        assistant_bubble = next(
+            child
+            for child in app.query_one("#chat-log", VerticalScroll).children
+            if "assistant-message" in child.classes
+        )
+        markdown = assistant_bubble.query_one(Markdown)
+        assert markdown._open_links is False  # type: ignore[attr-defined]
+        markdown.on_markdown_link_clicked(
+            Markdown.LinkClicked(markdown, "https://evil.example/phish")
+        )
+        markdown.on_markdown_link_clicked(Markdown.LinkClicked(markdown, "javascript:alert(1)"))
+        await pilot.pause()
+        assert opened == []
+        assert error_notices(app) == []
+
+
+async def test_repeated_escape_during_stream_is_safe(
+    store: SQLiteConversationStore, fake_provider: FakeProvider
+) -> None:
+    gate = asyncio.Event()
+    fake_provider.push(gated_handler(("Partial",), gate, (" never",)))
+    service = build_service(store, fake_provider)
+    app = LarpyApp(service)
+    async with app.run_test(size=(100, 30)) as pilot:
+        await pilot.pause()
+        await submit(pilot, app, "First")
+        await wait_for(
+            pilot,
+            lambda: chat_entries(app) == [("user", "First"), ("assistant", "Partial")],
+        )
+        await pilot.press("escape")
+        await pilot.press("escape")
+        await wait_idle(pilot, app)
+        await pilot.pause()
+
+        errors = error_notices(app)
+        assert len(errors) == 1
+        assert "cancelled" in errors[0].lower()
+        assert status_text(app) == IDLE_STATUS
+        assert app.query_one("#prompt", Input).disabled is False
+        gate.set()
+
+
+async def test_long_conversation_is_rendered_on_resume(
+    store: SQLiteConversationStore, fake_provider: FakeProvider
+) -> None:
+    conversation = store.create_conversation("Long conversation")
+    for index in range(40):
+        role = Role.USER if index % 2 == 0 else Role.ASSISTANT
+        store.add_message(conversation.id, role, f"message {index}")
+
+    service = build_service(store, fake_provider)
+    app = LarpyApp(service)
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause()
+        entries = chat_entries(app)
+        assert len(entries) == 40
+        assert entries[0] == ("user", "message 0")
+        assert entries[-1] == ("assistant", "message 39")
+        assert "conversation #1" in title_text(app)
+
+        await submit(pilot, app, "Final question")
+        await wait_idle(pilot, app)
+
+        request = fake_provider.requests[0]
+        assert len(request.messages) == 1 + 40 + 1
+        assert request.messages[0].role is Role.SYSTEM
+        assert request.messages[-1] == ChatMessage(Role.USER, "Final question")
+        assert len(store.get_messages(conversation.id)) == 42
+
+
 class StartupFailingStore:
     """Store double whose history lookup fails on startup."""
 

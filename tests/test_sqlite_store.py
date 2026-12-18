@@ -242,6 +242,52 @@ def test_corrupt_row_data_raises_storage_error(store: SQLiteConversationStore) -
         store.get_messages(conversation.id)
 
 
+def test_corrupt_message_role_raises_storage_error(store: SQLiteConversationStore) -> None:
+    conversation = store.create_conversation("Chat")
+    store.add_message(conversation.id, Role.USER, "Hello")
+    raw = sqlite3.connect(store.path)
+    try:
+        raw.execute("PRAGMA ignore_check_constraints = ON")
+        raw.execute("UPDATE messages SET role = 'hacker'")
+        raw.commit()
+    finally:
+        raw.close()
+
+    with pytest.raises(StorageError, match="invalid message role"):
+        store.get_messages(conversation.id)
+
+
+def test_corrupt_conversation_timestamp_raises_storage_error(
+    store: SQLiteConversationStore,
+) -> None:
+    conversation = store.create_conversation("Chat")
+    raw = sqlite3.connect(store.path)
+    try:
+        raw.execute(
+            "UPDATE conversations SET updated_at = 'not-a-timestamp' WHERE id = ?",
+            (conversation.id,),
+        )
+        raw.commit()
+    finally:
+        raw.close()
+
+    with pytest.raises(StorageError, match="invalid timestamp"):
+        store.get_latest_conversation()
+    with pytest.raises(StorageError, match="invalid timestamp"):
+        store.get_conversation(conversation.id)
+    with pytest.raises(StorageError, match="invalid timestamp"):
+        store.list_conversations()
+
+
+def test_not_a_database_file_raises_storage_error(tmp_path: Path) -> None:
+    garbage = tmp_path / "garbage.db"
+    garbage.write_bytes(b"this is definitely not a sqlite database" * 20)
+
+    with pytest.raises(StorageError) as excinfo:
+        SQLiteConversationStore(garbage)
+    assert "Could not open the conversation database" in str(excinfo.value)
+
+
 def test_newer_schema_version_is_rejected(tmp_path: Path) -> None:
     db_path = tmp_path / "future.db"
     connection = sqlite3.connect(db_path)

@@ -72,7 +72,7 @@ def validate_base_url(value: str) -> str:
         raise ConfigError("LARPY_BASE_URL must be a valid http(s) URL without spaces.")
     try:
         parts = urlsplit(raw)
-        _ = parts.port
+        port = parts.port
     except ValueError as exc:
         raise ConfigError("LARPY_BASE_URL must be a valid http(s) URL.") from exc
     hostname = parts.hostname
@@ -80,8 +80,12 @@ def validate_base_url(value: str) -> str:
         raise ConfigError("LARPY_BASE_URL must be an absolute http:// or https:// URL.")
     if parts.username is not None or parts.password is not None:
         raise ConfigError("LARPY_BASE_URL must not contain embedded credentials.")
-    if parts.query or parts.fragment:
+    if parts.query or parts.fragment or "?" in raw or "#" in raw:
         raise ConfigError("LARPY_BASE_URL must not contain a query string or fragment.")
+    if parts.netloc.endswith(":"):
+        raise ConfigError("LARPY_BASE_URL must not contain an empty port.")
+    if port is not None and not 1 <= port <= 65535:
+        raise ConfigError("LARPY_BASE_URL port must be between 1 and 65535.")
     if parts.scheme == "http" and not _is_loopback_host(hostname):
         raise ConfigError(
             "LARPY_BASE_URL must use https:// for remote hosts. Plain http:// is only "
