@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en" data-theme="midnight">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>L.A.R.P.Y.</title>
+    <link rel="stylesheet" href="vendor/katex/katex.min.css" />
+    <link rel="stylesheet" href="vendor/highlight/github-dark.min.css" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <header id="titlebar">
+        <div class="brand" aria-label="L.A.R.P.Y.">
+          <span class="brand-mark">&gt;_</span>
+          <span class="brand-name">L.A.R.P.Y.</span>
+          <span class="brand-tag">personal ai terminal</span>
+        </div>
+        <div class="titlebar-center" id="titlebar-context"></div>
+        <div class="titlebar-actions">
+          <button id="btn-pin" class="icon-btn" type="button" title="Toggle always on top" aria-label="Toggle always on top" aria-pressed="false">⌖</button>
+          <button id="btn-settings-top" class="icon-btn" type="button" title="Settings" aria-label="Settings">⚙</button>
+        </div>
+      </header>
+
+      <div id="body">
+        <aside id="sidebar" aria-label="Conversations">
+          <button id="btn-new-chat" class="new-chat" type="button" title="New chat (Ctrl+N)">
+            <span class="plus">+</span><span>New chat</span>
+          </button>
+          <div class="sidebar-section-label">RECENT</div>
+          <div id="conversation-list" class="conversation-list" role="list"></div>
+          <div class="sidebar-footer">
+            <div id="model-indicator" class="model-indicator" title="Active model"></div>
+            <div id="hotkey-indicator" class="hotkey-indicator"></div>
+            <button id="btn-settings" class="sidebar-action" type="button">Settings</button>
+          </div>
+        </aside>
+
+        <main id="main">
+          <section id="chat-scroll" class="chat-scroll" aria-live="polite">
+            <div id="empty-state" class="empty-state">
+              <pre class="empty-logo">┌───────────────────────────┐
+│  L . A . R . P . Y .      │
+│  personal ai terminal     │
+└───────────────────────────┘</pre>
+              <p class="empty-title">Ready when you are.</p>
+              <p class="empty-sub">
+                Ask a question, paste textbook text, or press
+                <span class="kbd">Ctrl</span>+<span class="kbd">N</span> for a fresh chat.
+              </p>
+              <div class="empty-hints">
+                <span><span class="kbd">Enter</span> send</span>
+                <span><span class="kbd">Shift</span>+<span class="kbd">Enter</span> newline</span>
+                <span><span class="kbd">Esc</span> stop</span>
+              </div>
+            </div>
+            <div id="message-list" class="message-list"></div>
+          </section>
+
+          <div id="composer-area">
+            <div id="stream-banner" class="stream-banner hidden" role="status" aria-live="polite">
+              <span class="pulse-dot"></span>
+              <span id="stream-status">Thinking…</span>
+              <span class="stream-spacer"></span>
+              <button id="btn-stop" class="stop-btn" type="button" title="Stop generation (Esc)">■ Stop</button>
+            </div>
+            <div id="composer" class="composer">
+              <textarea
+                id="input"
+                rows="1"
+                placeholder="Ask L.A.R.P.Y…"
+                spellcheck="false"
+                autocomplete="off"
+                aria-label="Message input"
+              ></textarea>
+              <div class="composer-row">
+                <div class="composer-left">
+                  <button id="btn-capture" class="tool-btn" type="button" title="Screen capture (coming soon)" aria-label="Screen capture (coming soon)">▣ Capture</button>
+                  <button id="btn-attach" class="tool-btn" type="button" disabled title="Attachments coming soon" aria-label="Attachments coming soon">⊕ Attach</button>
+                  <button id="btn-think" class="tool-btn toggle" type="button" disabled aria-pressed="false" title="Reasoning is not supported by the active model/provider">◇ Think</button>
+                </div>
+                <div class="composer-right">
+                  <button id="composer-model" class="tool-btn model-btn" type="button" title="Switch model"></button>
+                  <button id="btn-send" class="send-btn" type="button" title="Send (Enter)">Send ↵</button>
+                </div>
+              </div>
+            </div>
+            <div id="footer-hint" class="footer-hint">
+              <span id="footer-model"></span>
+              <span id="footer-provider"></span>
+            </div>
+          </div>
+        </main>
+      </div>
+    </div>
+
+    <div id="toast" class="toast hidden" role="status"></div>
+
+    <!-- Rename conversation dialog -->
+    <div id="rename-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="rename-title">
+      <div class="modal">
+        <div class="modal-header">
+          <span id="rename-title" class="modal-title">Rename conversation</span>
+          <button class="icon-btn modal-close" data-close-modal="rename-modal" type="button" aria-label="Close">×</button>
+        </div>
+        <form id="rename-form" class="modal-body">
+          <label class="field-label" for="rename-input">Title</label>
+          <input id="rename-input" class="text-input" type="text" maxlength="80" autocomplete="off" />
+          <div id="rename-error" class="form-error hidden"></div>
+          <div class="modal-actions">
+            <button type="button" class="btn-secondary" data-close-modal="rename-modal">Cancel</button>
+            <button type="submit" class="btn-primary">Save</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Delete conversation dialog -->
+    <div id="delete-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="delete-title">
+      <div class="modal">
+        <div class="modal-header">
+          <span id="delete-title" class="modal-title">Delete conversation</span>
+          <button class="icon-btn modal-close" data-close-modal="delete-modal" type="button" aria-label="Close">×</button>
+        </div>
+        <div class="modal-body">
+          <p id="delete-text" class="modal-text"></p>
+          <div class="modal-actions">
+            <button type="button" class="btn-secondary" data-close-modal="delete-modal">Cancel</button>
+            <button id="delete-confirm" type="button" class="btn-danger">Delete</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Model dialog -->
+    <div id="model-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="model-title">
+      <div class="modal">
+        <div class="modal-header">
+          <span id="model-title" class="modal-title">Model</span>
+          <button class="icon-btn modal-close" data-close-modal="model-modal" type="button" aria-label="Close">×</button>
+        </div>
+        <form id="model-form" class="modal-body">
+          <p class="modal-text">Active model</p>
+          <code id="model-current" class="code-pill"></code>
+          <p class="field-hint">Switch model for this session. Provider and model compatibility are configured in <code>.env</code>.</p>
+          <label class="field-label" for="model-input">Model id</label>
+          <input id="model-input" class="text-input" type="text" maxlength="200" autocomplete="off" spellcheck="false" />
+          <div id="model-error" class="form-error hidden"></div>
+          <div class="modal-actions">
+            <button type="button" class="btn-secondary" data-close-modal="model-modal">Cancel</button>
+            <button type="submit" class="btn-primary">Switch model</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Settings dialog -->
+    <div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div class="modal modal-wide">
+        <div class="modal-header">
+          <span id="settings-title" class="modal-title">Settings</span>
+          <button class="icon-btn modal-close" data-close-modal="settings-modal" type="button" aria-label="Close">×</button>
+        </div>
+        <div class="modal-body settings-body">
+          <section class="settings-section">
+            <h3>Appearance &amp; window</h3>
+            <label class="field-label" for="settings-theme">Theme</label>
+            <select id="settings-theme" class="text-input">
+              <option value="midnight">Midnight</option>
+              <option value="phosphor">Phosphor</option>
+              <option value="amber">Amber</option>
+            </select>
+            <label class="checkbox-row">
+              <input id="settings-on-top" type="checkbox" />
+              <span>Keep window always on top</span>
+            </label>
+            <div class="info-row">
+              <span>Show/hide hotkey</span>
+              <code id="settings-hotkey" class="code-pill"></code>
+            </div>
+            <div id="settings-hotkey-status" class="field-hint"></div>
+          </section>
+
+          <section class="settings-section">
+            <h3>Provider &amp; model</h3>
+            <div class="info-grid">
+              <span>Provider</span><code id="settings-provider"></code>
+              <span>Model</span><code id="settings-model"></code>
+              <span>Endpoint</span><code id="settings-base-url"></code>
+              <span>Timeout</span><code id="settings-timeout"></code>
+              <span>Capabilities</span><code id="settings-capabilities"></code>
+            </div>
+            <button id="settings-change-model" class="btn-secondary" type="button">Switch model…</button>
+          </section>
+
+          <section class="settings-section">
+            <h3>Privacy &amp; storage</h3>
+            <div class="info-grid">
+              <span>Database</span><code id="settings-db-path"></code>
+              <span>Version</span><code id="settings-version"></code>
+            </div>
+            <p class="field-hint">
+              Conversations stay in your local SQLite database. Only messages you send are transmitted to the configured provider. API keys are never exposed to this window.
+            </p>
+          </section>
+
+          <div class="modal-actions">
+            <button type="button" class="btn-secondary" data-close-modal="settings-modal">Close</button>
+            <button id="settings-save" type="button" class="btn-primary">Save preferences</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script src="vendor/markdown-it/markdown-it.min.js"></script>
+    <script src="vendor/highlight/highlight.min.js"></script>
+    <script src="vendor/katex/katex.min.js"></script>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

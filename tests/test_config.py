@@ -9,6 +9,7 @@ import pytest
 
 from larpy.config import (
     DEFAULT_BASE_URL,
+    DEFAULT_HOTKEY,
     DEFAULT_MODEL,
     DEFAULT_REQUEST_TIMEOUT,
     DEFAULT_SYSTEM_PROMPT,
@@ -35,6 +36,7 @@ def test_defaults_from_env() -> None:
     assert settings.db_path == Path.home() / ".larpy" / "larpy.db"
     assert settings.system_prompt == DEFAULT_SYSTEM_PROMPT.strip()
     assert "L.A.R.P.Y." in settings.system_prompt
+    assert settings.hotkey == DEFAULT_HOTKEY == "Ctrl+Shift+Space"
 
 
 def test_custom_values_and_normalization() -> None:
@@ -47,6 +49,7 @@ def test_custom_values_and_normalization() -> None:
             LARPY_DB_PATH="~/custom/larpy.db",
             LARPY_REQUEST_TIMEOUT=" 12.5 ",
             LARPY_SYSTEM_PROMPT="  Be terse.  ",
+            LARPY_HOTKEY="  Ctrl+Alt+L  ",
         )
     )
 
@@ -57,6 +60,7 @@ def test_custom_values_and_normalization() -> None:
     assert settings.db_path == Path.home() / "custom" / "larpy.db"
     assert settings.request_timeout == 12.5
     assert settings.system_prompt == "Be terse."
+    assert settings.hotkey == "Ctrl+Alt+L"
 
 
 def test_empty_system_prompt_disables_it() -> None:
@@ -128,6 +132,7 @@ def test_from_env_reads_process_environment(monkeypatch: pytest.MonkeyPatch) -> 
         "LARPY_DB_PATH",
         "LARPY_REQUEST_TIMEOUT",
         "LARPY_SYSTEM_PROMPT",
+        "LARPY_HOTKEY",
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("LARPY_API_KEY", "env-key")
@@ -175,6 +180,10 @@ def test_from_env_reads_process_environment(monkeypatch: pytest.MonkeyPatch) -> 
         ({"LARPY_REQUEST_TIMEOUT": "inf"}, "LARPY_REQUEST_TIMEOUT"),
         ({"LARPY_REQUEST_TIMEOUT": "601"}, "LARPY_REQUEST_TIMEOUT"),
         ({"LARPY_REQUEST_TIMEOUT": ""}, "LARPY_REQUEST_TIMEOUT"),
+        ({"LARPY_HOTKEY": ""}, "LARPY_HOTKEY"),
+        ({"LARPY_HOTKEY": "   "}, "LARPY_HOTKEY"),
+        ({"LARPY_HOTKEY": "Ctrl+\nA"}, "LARPY_HOTKEY"),
+        ({"LARPY_HOTKEY": "k" * 65}, "LARPY_HOTKEY"),
     ],
 )
 def test_invalid_configuration_raises_config_error(

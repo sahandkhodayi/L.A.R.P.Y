@@ -27,6 +27,10 @@ class ConversationNotFoundError(LarpyError):
     """The requested conversation does not exist."""
 
 
+class DesktopError(LarpyError):
+    """Desktop shell backend failure."""
+
+
 class ProviderError(LarpyError):
     """Base class for chat provider failures."""
 

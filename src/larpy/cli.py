@@ -23,6 +23,11 @@ def build_parser() -> argparse.ArgumentParser:
         description="L.A.R.P.Y. — local terminal personal AI system assistant.",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    parser.add_argument(
+        "--tui",
+        action="store_true",
+        help="Use the terminal (Textual) interface instead of the desktop window.",
+    )
     return parser
 
 
@@ -48,7 +53,7 @@ async def _run(settings: Settings) -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run L.A.R.P.Y. and return a process exit code."""
-    build_parser().parse_args(argv)
+    args = build_parser().parse_args(argv)
     try:
         load_env_file(Path.cwd() / ".env")
         settings = Settings.from_env()
@@ -56,7 +61,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 2
     try:
-        return asyncio.run(_run(settings))
+        if args.tui:
+            return asyncio.run(_run(settings))
+        from larpy.ui.desktop import run_desktop
+
+        return run_desktop(settings)
     except LarpyError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1

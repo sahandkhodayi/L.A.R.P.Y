@@ -1,0 +1,168 @@
+"""Thin pywebview bridge exposing the runtime to the local frontend."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+from typing import Any
+
+from larpy.errors import DesktopError, InvalidInputError
+from larpy.ui.desktop.controller import DesktopRuntime
+from larpy.ui.desktop.settings_store import (
+    VALID_THEMES,
+    DesktopSettings,
+    DesktopSettingsStore,
+)
+
+
+class DesktopBridge:
+    """JS API object passed to pywebview. All methods are callable from JS."""
+
+    def __init__(self, runtime: DesktopRuntime, settings_store: DesktopSettingsStore) -> None:
+        self._runtime = runtime
+        self._settings_store = settings_store
+        self._window: Any | None = None
+        self._preferences = settings_store.load()
+        self._hotkey_active = False
+        self._hotkey_error: str | None = None
+        runtime.set_emit(self._push_event)
+
+    def _attach_window(self, window: Any) -> None:
+        self._window = window
+        self._apply_on_top(self._preferences.on_top)
+
+    def _push_event(self, event: dict[str, Any]) -> None:
+        window = self._window
+        if window is None:
+            return
+        payload = json.dumps(event, ensure_ascii=False, separators=(",", ":"))
+        script = (
+            "window.LarpyDesktop && window.LarpyDesktop.onEvent ? "
+            f"window.LarpyDesktop.onEvent({payload}) : undefined"
+        )
+        with contextlib.suppress(Exception):
+            # The window may be closing or reloading; events are safe to drop.
+            window.evaluate_js(script)
+
+    def _apply_on_top(self, on_top: bool) -> None:
+        window = self._window
+        if window is None:
+            return
+        with contextlib.suppress(Exception):
+            window.on_top = bool(on_top)
+
+    def _require_window(self) -> Any:
+        window = self._window
+        if window is None:
+            raise DesktopError("The desktop window is not available.")
+        return window
+
+    # ------------------------------------------------------------------
+    # Chat / conversation API
+    # ------------------------------------------------------------------
+
+    def bootstrap(self) -> dict[str, Any]:
+        payload = self._runtime.bootstrap()
+        payload["ui"] = self._preferences_payload()
+        return payload
+
+    def new_conversation(self) -> dict[str, Any]:
+        return self._runtime.new_conversation()
+
+    def load_conversation(self, conversation_id: Any) -> dict[str, Any]:
+        return self._runtime.load_conversation(conversation_id)
+
+    def rename_conversation(self, conversation_id: Any, title: Any) -> dict[str, Any]:
+        return self._runtime.rename_conversation(conversation_id, title)
+
+    def delete_conversation(self, conversation_id: Any) -> dict[str, Any]:
+        return self._runtime.delete_conversation(conversation_id)
+
+    def set_model(self, model: Any) -> dict[str, Any]:
+        return self._runtime.set_model(model)
+
+    def send_message(self, text: Any) -> dict[str, Any]:
+        return self._runtime.start_turn(text)
+
+    def cancel_generation(self) -> dict[str, Any]:
+        return self._runtime.cancel_turn()
+
+    def open_external(self, url: Any) -> dict[str, Any]:
+        return self._runtime.open_external(url)
+
+    # ------------------------------------------------------------------
+    # Preferences / window controls
+    # ------------------------------------------------------------------
+
+    def _preferences_payload(self) -> dict[str, Any]:
+        return {
+            "theme": self._preferences.theme,
+            "always_on_top": self._preferences.on_top,
+            "hotkey": self._runtime.info.hotkey,
+            "themes": list(VALID_THEMES),
+            "hotkey_active": self._hotkey_active,
+            "hotkey_error": self._hotkey_error,
+        }
+
+    def _set_hotkey_status(self, active: bool, error: str | None = None) -> None:
+        self._hotkey_active = active
+        self._hotkey_error = error
+
+    def _save_window_geometry(self, width: int, height: int, x: int, y: int) -> None:
+        current = self._preferences
+        updated = DesktopSettings(
+            width=width,
+            height=height,
+            x=x,
+            y=y,
+            on_top=current.on_top,
+            theme=current.theme,
+        ).with_validated_values()
+        self._preferences = updated
+        self._settings_store.save(updated)
+
+    def save_preferences(self, updates: Any) -> dict[str, Any]:
+        if not isinstance(updates, dict):
+            raise InvalidInputError("Preferences payload must be an object.")
+        current = self._preferences
+        theme = updates.get("theme", current.theme)
+        always_on_top = updates.get("always_on_top", current.on_top)
+        if not isinstance(theme, str) or theme not in VALID_THEMES:
+            raise InvalidInputError("Unknown theme.")
+        if not isinstance(always_on_top, bool):
+            raise InvalidInputError("always_on_top must be true or false.")
+        updated = DesktopSettings(
+            width=current.width,
+            height=current.height,
+            x=current.x,
+            y=current.y,
+            on_top=always_on_top,
+            theme=theme,
+        )
+        self._preferences = updated
+        self._settings_store.save(updated)
+        self._apply_on_top(always_on_top)
+        return self._preferences_payload()
+
+    def window_minimize(self) -> dict[str, Any]:
+        self._require_window().minimize()
+        return {"ok": True}
+
+    def window_close(self) -> dict[str, Any]:
+        self._require_window().destroy()
+        return {"ok": True}
+
+    def window_toggle_on_top(self) -> dict[str, Any]:
+        current = self._preferences
+        updated = DesktopSettings(
+            width=current.width,
+            height=current.height,
+            x=current.x,
+            y=current.y,
+            on_top=not current.on_top,
+            theme=current.theme,
+        )
+        self._preferences = updated
+        self._settings_store.save(updated)
+        self._apply_on_top(updated.on_top)
+        return self._preferences_payload()

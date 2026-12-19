@@ -18,6 +18,7 @@ SUPPORTED_PROVIDERS = ("openai_compatible",)
 DEFAULT_BASE_URL = "https://api.tokenrouter.com/v1"
 DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash-1214-free"
 DEFAULT_REQUEST_TIMEOUT = 60.0
+DEFAULT_HOTKEY = "Ctrl+Shift+Space"
 DEFAULT_SYSTEM_PROMPT = (
     "You are L.A.R.P.Y., a concise and careful personal AI system assistant running in the "
     "user's terminal. Give clear, accurate explanations, ask for clarification when needed, and "
@@ -134,6 +135,17 @@ def _parse_timeout(raw: float | str) -> float:
     return timeout
 
 
+def _validate_hotkey(value: str) -> str:
+    hotkey = value.strip()
+    if not hotkey:
+        raise ConfigError("LARPY_HOTKEY must not be empty.")
+    if _CONTROL_CHAR_RE.search(hotkey):
+        raise ConfigError("LARPY_HOTKEY must not contain control characters.")
+    if len(hotkey) > 64:
+        raise ConfigError("LARPY_HOTKEY must be at most 64 characters.")
+    return hotkey
+
+
 def _validate_db_path(value: Path) -> Path:
     raw = str(value).strip()
     if not raw:
@@ -155,6 +167,7 @@ class Settings:
     db_path: Path = field(default_factory=_default_db_path)
     request_timeout: float = DEFAULT_REQUEST_TIMEOUT
     system_prompt: str = DEFAULT_SYSTEM_PROMPT
+    hotkey: str = DEFAULT_HOTKEY
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "provider", _validate_provider(self.provider))
@@ -164,6 +177,7 @@ class Settings:
         object.__setattr__(self, "db_path", _validate_db_path(self.db_path))
         object.__setattr__(self, "request_timeout", _parse_timeout(self.request_timeout))
         object.__setattr__(self, "system_prompt", self.system_prompt.strip())
+        object.__setattr__(self, "hotkey", _validate_hotkey(self.hotkey))
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
@@ -180,6 +194,7 @@ class Settings:
                 source.get("LARPY_REQUEST_TIMEOUT", str(DEFAULT_REQUEST_TIMEOUT))
             ),
             system_prompt=source.get("LARPY_SYSTEM_PROMPT", DEFAULT_SYSTEM_PROMPT),
+            hotkey=source.get("LARPY_HOTKEY", DEFAULT_HOTKEY),
         )
 
 

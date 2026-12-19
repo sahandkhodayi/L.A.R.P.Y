@@ -127,3 +127,25 @@ def test_storage_failure_with_environment_returns_code_1(
     assert code == 1
     assert "Could not open the conversation database" in captured.err
     assert "test-secret-value" not in captured.err + captured.out
+
+
+def test_tui_flag_uses_terminal_path_and_storage_failure_returns_code_1(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("LARPY_API_KEY", "test-secret-value")
+    monkeypatch.setenv("LARPY_DB_PATH", str(tmp_path))
+
+    code = main(["--tui"])
+
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "Could not open the conversation database" in captured.err
+    assert "test-secret-value" not in captured.err + captured.out
+
+
+def test_parser_exposes_tui_flag() -> None:
+    from larpy.cli import build_parser
+
+    assert build_parser().parse_args(["--tui"]).tui is True
+    assert build_parser().parse_args([]).tui is False
