@@ -15,8 +15,8 @@ from pathlib import Path
 from larpy.errors import ConversationNotFoundError, StorageError
 from larpy.models import Conversation, ConversationSummary, Role, StoredMessage
 
-_SCHEMA_VERSION = 1
-_SCHEMA = """
+_SCHEMA_VERSION = 2
+_SCHEMA_V1 = """
 CREATE TABLE IF NOT EXISTS conversations (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     title TEXT NOT NULL,
@@ -36,6 +36,16 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS idx_messages_conversation
     ON messages (conversation_id, id);
 """
+
+# Ordered, forward-only migrations. Each migration upgrades from version N-1
+# to version N and must preserve existing rows. Version 1 is the initial
+# Sprint 1 schema above.
+_MIGRATIONS: dict[int, tuple[str, ...]] = {
+    2: (
+        "CREATE INDEX IF NOT EXISTS idx_conversations_updated "
+        "ON conversations (updated_at DESC, id DESC);",
+    ),
+}
 
 _SQLITE_INT_MIN = -(2**63)
 _SQLITE_INT_MAX = 2**63 - 1
@@ -102,9 +112,12 @@ class SQLiteConversationStore:
                     f"The conversation database at {self._path} uses schema version {version}, "
                     f"but this version of L.A.R.P.Y. supports up to {_SCHEMA_VERSION}."
                 )
-            with conn:
-                conn.executescript(_SCHEMA)
-                conn.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+            if version == 0:
+                conn.executescript(_SCHEMA_V1)
+                version = 1
+                with conn:
+                    conn.execute("PRAGMA user_version = 1")
+            self._migrate(conn, version)
         except StorageError:
             self.close()
             raise
@@ -117,6 +130,25 @@ class SQLiteConversationStore:
     @property
     def path(self) -> Path:
         return self._path
+
+    @staticmethod
+    def _migrate(conn: sqlite3.Connection, version: int) -> None:
+        """Apply forward-only migrations from ``version`` to the current schema."""
+        for target in range(version + 1, _SCHEMA_VERSION + 1):
+            statements = _MIGRATIONS.get(target)
+            if statements is None:
+                raise StorageError(
+                    f"No database migration is available for schema version {target}."
+                )
+            try:
+                with conn:
+                    for statement in statements:
+                        conn.execute(statement)
+                    conn.execute(f"PRAGMA user_version = {target}")
+            except sqlite3.Error as exc:
+                raise StorageError(
+                    f"Could not migrate the conversation database to schema version {target}: {exc}"
+                ) from exc
 
     def _connection(self) -> sqlite3.Connection:
         if self._conn is None:
@@ -155,6 +187,27 @@ class SQLiteConversationStore:
             ).fetchone()
         except sqlite3.Error as exc:
             raise _storage_error("read the conversation", exc) from exc
+        return None if row is None else _row_to_conversation(row)
+
+    def rename_conversation(self, conversation_id: int, title: str) -> Conversation | None:
+        """Change a conversation's title, returning the updated record or None if missing."""
+        conn = self._connection()
+        if not _fits_sqlite_int(conversation_id):
+            return None
+        try:
+            with conn:
+                cursor = conn.execute(
+                    "UPDATE conversations SET title = ? WHERE id = ?",
+                    (title, conversation_id),
+                )
+                if cursor.rowcount == 0:
+                    return None
+                row = conn.execute(
+                    "SELECT id, title, created_at, updated_at FROM conversations WHERE id = ?",
+                    (conversation_id,),
+                ).fetchone()
+        except sqlite3.Error as exc:
+            raise _storage_error("rename the conversation", exc) from exc
         return None if row is None else _row_to_conversation(row)
 
     def get_latest_conversation(self) -> Conversation | None:

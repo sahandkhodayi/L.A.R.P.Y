@@ -20,6 +20,7 @@ class ProviderCapabilities:
 
     supports_streaming: bool = True
     supports_vision: bool = False
+    supports_reasoning: bool = False
 
 
 @runtime_checkable

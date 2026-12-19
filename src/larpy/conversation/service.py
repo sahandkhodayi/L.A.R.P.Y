@@ -16,6 +16,7 @@ from larpy.models import (
     Conversation,
     ConversationSummary,
     Role,
+    StoredMessage,
     StreamComplete,
     TextDelta,
 )
@@ -23,6 +24,7 @@ from larpy.providers.base import ChatProvider, ProviderCapabilities
 from larpy.storage.base import ConversationStore
 
 _TITLE_MAX_LENGTH = 60
+_MANUAL_TITLE_MAX_LENGTH = 80
 _MODEL_ID_MAX_LENGTH = 200
 
 
@@ -31,6 +33,17 @@ def _make_title(text: str) -> str:
     if len(single_line) <= _TITLE_MAX_LENGTH:
         return single_line
     return single_line[: _TITLE_MAX_LENGTH - 3].rstrip() + "..."
+
+
+def _normalize_manual_title(title: str) -> str:
+    normalized = " ".join(title.split())
+    if not normalized:
+        raise InvalidInputError("Conversation title must not be empty.")
+    if len(normalized) > _MANUAL_TITLE_MAX_LENGTH:
+        raise InvalidInputError(
+            f"Conversation title must be at most {_MANUAL_TITLE_MAX_LENGTH} characters."
+        )
+    return normalized
 
 
 def _normalize_model_id(model: str) -> str:
@@ -70,6 +83,8 @@ class ConversationService:
         self._system_prompt = system_prompt.strip()
         self._conversation: Conversation | None = None
         self._messages: list[ChatMessage] = []
+        self._records: list[StoredMessage] = []
+        self._streaming = False
 
     @property
     def conversation(self) -> Conversation | None:
@@ -78,6 +93,15 @@ class ConversationService:
     @property
     def messages(self) -> list[ChatMessage]:
         return list(self._messages)
+
+    @property
+    def message_records(self) -> list[StoredMessage]:
+        """Return active messages with persisted id and timestamp metadata."""
+        return list(self._records)
+
+    @property
+    def is_streaming(self) -> bool:
+        return self._streaming
 
     @property
     def model(self) -> str:
@@ -102,39 +126,59 @@ class ConversationService:
 
     def resume_latest(self) -> list[ChatMessage]:
         """Load the most recently updated conversation, if one exists."""
+        self._ensure_not_streaming("switch conversations")
         conversation = self._store.get_latest_conversation()
         if conversation is None:
-            self.start_new()
+            self._reset_active()
             return []
         stored = self._store.get_messages(conversation.id)
-        self._conversation = conversation
-        self._messages = [message.to_chat_message() for message in stored]
+        self._activate(conversation, stored)
         return list(self._messages)
 
     def start_new(self) -> None:
         """Detach from the current conversation; the next message starts a new one."""
-        self._conversation = None
-        self._messages = []
+        self._ensure_not_streaming("start a new conversation")
+        self._reset_active()
 
     def clear_current(self) -> None:
         """Delete the current conversation locally and reset the in-memory state."""
+        self._ensure_not_streaming("delete the current conversation")
         conversation = self._conversation
         if conversation is not None:
             self._store.delete_conversation(conversation.id)
-        self.start_new()
+        self._reset_active()
 
     def history(self, limit: int = 20) -> list[ConversationSummary]:
         return self._store.list_conversations(limit=limit)
 
     def load_conversation(self, conversation_id: int) -> list[ChatMessage]:
         """Switch to a stored conversation and return its messages."""
+        self._ensure_not_streaming("switch conversations")
         conversation = self._store.get_conversation(conversation_id)
         if conversation is None:
             raise ConversationNotFoundError(f"Conversation #{conversation_id} was not found.")
         stored = self._store.get_messages(conversation.id)
-        self._conversation = conversation
-        self._messages = [message.to_chat_message() for message in stored]
+        self._activate(conversation, stored)
         return list(self._messages)
+
+    def rename_conversation(self, conversation_id: int, title: str) -> Conversation:
+        """Rename a stored conversation and update the active state if it matches."""
+        normalized = _normalize_manual_title(title)
+        updated = self._store.rename_conversation(conversation_id, normalized)
+        if updated is None:
+            raise ConversationNotFoundError(f"Conversation #{conversation_id} was not found.")
+        if self._conversation is not None and self._conversation.id == updated.id:
+            self._conversation = updated
+        return updated
+
+    def delete_conversation(self, conversation_id: int) -> None:
+        """Delete a stored conversation; clear active state when it is the current one."""
+        self._ensure_not_streaming("delete a conversation")
+        deleted = self._store.delete_conversation(conversation_id)
+        if not deleted:
+            raise ConversationNotFoundError(f"Conversation #{conversation_id} was not found.")
+        if self._conversation is not None and self._conversation.id == conversation_id:
+            self._reset_active()
 
     async def stream_reply(self, user_text: str) -> AsyncIterator[str]:
         """Send a user message and stream back the assistant's reply.
@@ -142,33 +186,54 @@ class ConversationService:
         Yields text deltas. The user message is persisted before the request;
         the assistant message is persisted only after successful completion.
         """
+        if self._streaming:
+            raise InvalidInputError("A reply is already being generated.")
         text = user_text.strip()
         if not text:
             raise InvalidInputError("Message cannot be empty.")
 
         request_messages = self._build_request_messages(text)
-        self._record_user_message(text)
+        self._streaming = True
+        try:
+            self._record_user_message(text)
 
-        chunks: list[str] = []
-        async for event in self._provider.stream_chat(request_messages, model=self._model):
-            if isinstance(event, StreamComplete):
-                break
-            if isinstance(event, TextDelta) and event.text:
-                chunks.append(event.text)
-                yield event.text
+            chunks: list[str] = []
+            async for event in self._provider.stream_chat(request_messages, model=self._model):
+                if isinstance(event, StreamComplete):
+                    break
+                if isinstance(event, TextDelta) and event.text:
+                    chunks.append(event.text)
+                    yield event.text
 
-        reply = "".join(chunks)
-        if not reply.strip():
-            raise ProviderResponseError("The provider returned an empty response.")
-        if self._conversation is None:  # pragma: no cover - defensive invariant
-            raise ProviderResponseError("The active conversation was lost while streaming.")
-        stored_reply = self._store.add_message(self._conversation.id, Role.ASSISTANT, reply)
-        self._conversation = replace(self._conversation, updated_at=stored_reply.created_at)
-        self._messages.append(ChatMessage(role=Role.ASSISTANT, content=reply))
+            reply = "".join(chunks)
+            if not reply.strip():
+                raise ProviderResponseError("The provider returned an empty response.")
+            if self._conversation is None:  # pragma: no cover - defensive invariant
+                raise ProviderResponseError("The active conversation was lost while streaming.")
+            stored_reply = self._store.add_message(self._conversation.id, Role.ASSISTANT, reply)
+            self._conversation = replace(self._conversation, updated_at=stored_reply.created_at)
+            self._messages.append(ChatMessage(role=Role.ASSISTANT, content=reply))
+            self._records.append(stored_reply)
+        finally:
+            self._streaming = False
 
     async def aclose(self) -> None:
         """Release provider resources (for example, open HTTP connections)."""
         await self._provider.aclose()
+
+    def _ensure_not_streaming(self, action: str) -> None:
+        if self._streaming:
+            raise InvalidInputError(f"Cannot {action} while a reply is being generated.")
+
+    def _reset_active(self) -> None:
+        self._conversation = None
+        self._messages = []
+        self._records = []
+
+    def _activate(self, conversation: Conversation, stored: list[StoredMessage]) -> None:
+        self._conversation = conversation
+        self._messages = [message.to_chat_message() for message in stored]
+        self._records = list(stored)
 
     def _build_request_messages(self, user_text: str) -> list[ChatMessage]:
         messages: list[ChatMessage] = []
@@ -192,3 +257,4 @@ class ConversationService:
             stored = self._store.add_message(self._conversation.id, Role.USER, text)
             self._conversation = replace(self._conversation, updated_at=stored.created_at)
         self._messages.append(ChatMessage(role=Role.USER, content=text))
+        self._records.append(stored)

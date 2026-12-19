@@ -586,3 +586,152 @@ async def test_storage_failure_saving_follow_up_user_message_skips_provider(
         ChatMessage(Role.USER, "First"),
         ChatMessage(Role.ASSISTANT, "A1"),
     ]
+
+
+async def test_message_records_carry_ids_and_timestamps(
+    store: SQLiteConversationStore, fake_provider: FakeProvider
+) -> None:
+    fake_provider.push(chunks_handler("Reply"))
+    service = make_service(store, fake_provider)
+    await collect_turn(service, "Question")
+
+    records = service.message_records
+    assert [(record.role, record.content) for record in records] == [
+        (Role.USER, "Question"),
+        (Role.ASSISTANT, "Reply"),
+    ]
+    assert all(record.id > 0 for record in records)
+    assert records[0].created_at.tzinfo is not None
+    assert records[1].created_at.tzinfo is not None
+    assert records[1].created_at >= records[0].created_at
+
+
+async def test_rename_active_and_inactive_conversation(
+    store: SQLiteConversationStore, fake_provider: FakeProvider
+) -> None:
+    fake_provider.push(chunks_handler("A1"))
+    fake_provider.push(chunks_handler("A2"))
+    service = make_service(store, fake_provider)
+    await collect_turn(service, "First")
+    first = service.conversation
+    assert first is not None
+    service.start_new()
+    await collect_turn(service, "Second")
+    second = service.conversation
+    assert second is not None
+
+    renamed_second = service.rename_conversation(second.id, "  My   second chat \n")
+    assert renamed_second.title == "My second chat"
+    assert service.conversation == renamed_second
+
+    renamed_first = service.rename_conversation(first.id, "Renamed first")
+    assert renamed_first.title == "Renamed first"
+    assert service.conversation is not None
+    assert service.conversation.id == second.id
+    assert store.get_conversation(first.id).title == "Renamed first"  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize("bad_title", ["", "   ", "\n\t", "x" * 81])
+async def test_rename_conversation_rejects_invalid_title(
+    store: SQLiteConversationStore, fake_provider: FakeProvider, bad_title: str
+) -> None:
+    fake_provider.push(chunks_handler("A1"))
+    service = make_service(store, fake_provider)
+    await collect_turn(service, "First")
+    conversation = service.conversation
+    assert conversation is not None
+
+    with pytest.raises(InvalidInputError):
+        service.rename_conversation(conversation.id, bad_title)
+
+    assert store.get_conversation(conversation.id).title == "First"  # type: ignore[union-attr]
+
+
+async def test_rename_missing_conversation_raises(
+    store: SQLiteConversationStore, fake_provider: FakeProvider
+) -> None:
+    service = make_service(store, fake_provider)
+    with pytest.raises(ConversationNotFoundError):
+        service.rename_conversation(999, "Nope")
+
+
+async def test_delete_conversation_clears_active_only_when_matching(
+    store: SQLiteConversationStore, fake_provider: FakeProvider
+) -> None:
+    fake_provider.push(chunks_handler("A1"))
+    fake_provider.push(chunks_handler("A2"))
+    service = make_service(store, fake_provider)
+    await collect_turn(service, "First")
+    first = service.conversation
+    assert first is not None
+    service.start_new()
+    await collect_turn(service, "Second")
+    second = service.conversation
+    assert second is not None
+
+    service.delete_conversation(first.id)
+    assert store.get_conversation(first.id) is None
+    assert service.conversation is not None
+    assert service.conversation.id == second.id
+    assert service.messages == [
+        ChatMessage(Role.USER, "Second"),
+        ChatMessage(Role.ASSISTANT, "A2"),
+    ]
+
+    service.delete_conversation(second.id)
+    assert store.get_conversation(second.id) is None
+    assert service.conversation is None
+    assert service.messages == []
+    assert service.message_records == []
+
+    with pytest.raises(ConversationNotFoundError):
+        service.delete_conversation(second.id)
+
+
+async def test_conversation_switching_is_blocked_while_streaming(
+    store: SQLiteConversationStore,
+) -> None:
+    chunk_yielded = asyncio.Event()
+    release = asyncio.Event()
+
+    async def handler(messages: list[ChatMessage], model: str) -> AsyncIterator[StreamEvent]:
+        yield TextDelta("Partial")
+        chunk_yielded.set()
+        await release.wait()
+        yield StreamComplete()
+
+    provider = FakeProvider(handler)
+    service = make_service(store, provider)
+
+    async def consume() -> None:
+        async for _ in service.stream_reply("Hello"):
+            pass
+
+    task = asyncio.create_task(consume())
+    await asyncio.wait_for(chunk_yielded.wait(), timeout=2.0)
+    assert service.is_streaming is True
+
+    with pytest.raises(InvalidInputError):
+        service.start_new()
+    with pytest.raises(InvalidInputError):
+        service.load_conversation(1)
+    with pytest.raises(InvalidInputError):
+        service.clear_current()
+    with pytest.raises(InvalidInputError):
+        service.delete_conversation(1)
+    with pytest.raises(InvalidInputError):
+        service.resume_latest()
+    with pytest.raises(InvalidInputError):
+        async for _ in service.stream_reply("Second"):
+            pass
+
+    release.set()
+    await task
+    assert service.is_streaming is False
+
+
+def test_provider_capabilities_default_to_no_reasoning() -> None:
+    from larpy.providers.base import ProviderCapabilities
+
+    capabilities = ProviderCapabilities()
+    assert capabilities.supports_reasoning is False

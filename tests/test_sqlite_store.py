@@ -300,3 +300,130 @@ def test_newer_schema_version_is_rejected(tmp_path: Path) -> None:
     with pytest.raises(StorageError) as excinfo:
         SQLiteConversationStore(db_path)
     assert "schema version" in str(excinfo.value)
+
+
+def test_schema_version_is_current_and_has_recency_index(store: SQLiteConversationStore) -> None:
+    connection = sqlite3.connect(store.path)
+    try:
+        version = connection.execute("PRAGMA user_version").fetchone()[0]
+        indexes = {
+            row[1] for row in connection.execute("PRAGMA index_list('conversations')").fetchall()
+        }
+    finally:
+        connection.close()
+
+    assert version == 2
+    assert "idx_conversations_updated" in indexes
+
+
+def test_version_1_database_migrates_without_losing_data(tmp_path: Path) -> None:
+    db_path = tmp_path / "v1.db"
+    raw = sqlite3.connect(db_path)
+    try:
+        raw.executescript(
+            """
+            CREATE TABLE conversations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                conversation_id INTEGER NOT NULL
+                    REFERENCES conversations(id) ON DELETE CASCADE,
+                role TEXT NOT NULL CHECK (role IN ('system', 'user', 'assistant')),
+                content TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX idx_messages_conversation ON messages (conversation_id, id);
+            INSERT INTO conversations (id, title, created_at, updated_at)
+                VALUES (1, 'Old chat', '2026-01-01T10:00:00.000000+00:00',
+                        '2026-01-01T10:01:00.000000+00:00');
+            INSERT INTO conversations (id, title, created_at, updated_at)
+                VALUES (2, 'Older chat', '2026-01-01T09:00:00.000000+00:00',
+                        '2026-01-01T09:01:00.000000+00:00');
+            INSERT INTO messages (conversation_id, role, content, created_at)
+                VALUES (1, 'user', 'Hello old data', '2026-01-01T10:00:00.000000+00:00');
+            INSERT INTO messages (conversation_id, role, content, created_at)
+                VALUES (1, 'assistant', 'Still here', '2026-01-01T10:01:00.000000+00:00');
+            PRAGMA user_version = 1;
+            """
+        )
+        raw.commit()
+    finally:
+        raw.close()
+
+    migrated = SQLiteConversationStore(db_path)
+    try:
+        connection = sqlite3.connect(db_path)
+        try:
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
+            indexes = {
+                row[1]
+                for row in connection.execute("PRAGMA index_list('conversations')").fetchall()
+            }
+            raw_messages = connection.execute(
+                "SELECT conversation_id, role, content FROM messages ORDER BY id"
+            ).fetchall()
+        finally:
+            connection.close()
+
+        assert version == 2
+        assert "idx_conversations_updated" in indexes
+        assert raw_messages == [
+            (1, "user", "Hello old data"),
+            (1, "assistant", "Still here"),
+        ]
+        summaries = migrated.list_conversations()
+        assert [summary.conversation.title for summary in summaries] == ["Old chat", "Older chat"]
+        assert [summary.message_count for summary in summaries] == [2, 0]
+        messages = migrated.get_messages(1)
+        assert [(message.role, message.content) for message in messages] == [
+            (Role.USER, "Hello old data"),
+            (Role.ASSISTANT, "Still here"),
+        ]
+        assert migrated.rename_conversation(1, "Renamed") is not None
+        assert migrated.get_conversation(1).title == "Renamed"  # type: ignore[union-attr]
+    finally:
+        migrated.close()
+
+    # Reopening an already-migrated database is idempotent.
+    reopened = SQLiteConversationStore(db_path)
+    try:
+        connection = sqlite3.connect(db_path)
+        try:
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
+        finally:
+            connection.close()
+        assert [summary.conversation.title for summary in reopened.list_conversations()] == [
+            "Renamed",
+            "Older chat",
+        ]
+    finally:
+        reopened.close()
+
+
+def test_rename_conversation_updates_title_and_preserves_recency(
+    store: SQLiteConversationStore,
+) -> None:
+    conversation = store.create_conversation("Original title")
+    store.add_message(conversation.id, Role.USER, "Hello")
+    before = store.get_conversation(conversation.id)
+    assert before is not None
+
+    renamed = store.rename_conversation(conversation.id, "Renamed")
+
+    assert renamed is not None
+    assert renamed.id == conversation.id
+    assert renamed.title == "Renamed"
+    assert renamed.updated_at == before.updated_at
+    assert renamed.created_at == before.created_at
+    assert store.get_conversation(conversation.id) == renamed
+
+
+def test_rename_missing_or_out_of_range_conversation_returns_none(
+    store: SQLiteConversationStore,
+) -> None:
+    assert store.rename_conversation(999, "Nope") is None
+    assert store.rename_conversation(2**70, "Nope") is None
