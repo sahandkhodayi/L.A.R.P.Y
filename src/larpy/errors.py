@@ -31,6 +31,26 @@ class DesktopError(LarpyError):
     """Desktop shell backend failure."""
 
 
+class CaptureError(LarpyError):
+    """Local screen capture or image import failure."""
+
+
+class OcrError(LarpyError):
+    """Local OCR processing failure."""
+
+
+class OcrUnavailableError(OcrError):
+    """No usable OCR engine/interpreter is configured."""
+
+
+class OcrTimeoutError(OcrError):
+    """OCR initialization or recognition exceeded its timeout."""
+
+
+class ExtractionNotFoundError(LarpyError):
+    """The requested reading/extraction record does not exist."""
+
+
 class ProviderError(LarpyError):
     """Base class for chat provider failures."""
 
