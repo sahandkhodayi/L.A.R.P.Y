@@ -20,10 +20,16 @@ from larpy.ui.app import LarpyApp
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="larpy",
-        description="L.A.R.P.Y. — local terminal personal AI system assistant.",
+        description="L.A.R.P.Y. — local desktop personal AI companion.",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--desktop",
+        action="store_true",
+        help="Explicitly launch the desktop window.",
+    )
+    mode.add_argument(
         "--tui",
         action="store_true",
         help="Use the terminal (Textual) interface instead of the desktop window.",
@@ -64,8 +70,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.tui:
             return asyncio.run(_run(settings))
         from larpy.ui.desktop import run_desktop
+        from larpy.ui.desktop.platform_support import probe_desktop_environment
 
-        return run_desktop(settings)
+        environment = probe_desktop_environment()
+        if not environment.available:
+            print(f"Desktop UI unavailable: {environment.reason}", file=sys.stderr)
+            print(environment.install_hint, file=sys.stderr)
+            print(
+                "Run `larpy --tui` to use the terminal interface in this environment.",
+                file=sys.stderr,
+            )
+            return 1
+        return run_desktop(settings, environment=environment)
     except LarpyError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1

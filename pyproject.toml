@@ -21,6 +21,18 @@ dev = [
     "pytest-asyncio>=0.24",
     "ruff>=0.6",
 ]
+linux-desktop = [
+    "PyQt6>=6.7",
+    "PyQt6-WebEngine>=6.7",
+    "QtPy>=2.4",
+]
+ocr = [
+    "pix2text>=1.1.7",
+    "torch>=2.5",
+    "torchvision>=0.20",
+    "transformers>=4.37",
+    "rapidocr>=3.0,<3.10",
+]
 
 [project.scripts]
 larpy = "larpy.cli:main"

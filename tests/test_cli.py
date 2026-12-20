@@ -105,7 +105,7 @@ def test_dotenv_is_loaded_and_storage_failure_returns_code_1(
         encoding="utf-8",
     )
 
-    code = main([])
+    code = main(["--tui"])
 
     captured = capsys.readouterr()
     assert code == 1
@@ -121,7 +121,7 @@ def test_storage_failure_with_environment_returns_code_1(
     monkeypatch.setenv("LARPY_API_KEY", "test-secret-value")
     monkeypatch.setenv("LARPY_DB_PATH", str(tmp_path))
 
-    code = main([])
+    code = main(["--tui"])
 
     captured = capsys.readouterr()
     assert code == 1
@@ -144,8 +144,51 @@ def test_tui_flag_uses_terminal_path_and_storage_failure_returns_code_1(
     assert "test-secret-value" not in captured.err + captured.out
 
 
-def test_parser_exposes_tui_flag() -> None:
+def test_parser_exposes_tui_and_desktop_flags() -> None:
     from larpy.cli import build_parser
 
     assert build_parser().parse_args(["--tui"]).tui is True
-    assert build_parser().parse_args([]).tui is False
+    assert build_parser().parse_args(["--desktop"]).desktop is True
+    args = build_parser().parse_args([])
+    assert args.tui is False
+    assert args.desktop is False
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["--tui", "--desktop"])
+
+
+@pytest.mark.parametrize("argv", [[], ["--desktop"]])
+def test_headless_desktop_launch_fails_clearly_without_pretending(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    argv: list[str],
+) -> None:
+    import larpy.ui.desktop.platform_support as platform_support
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("LARPY_API_KEY", "test-secret-value")
+    monkeypatch.setenv("LARPY_DB_PATH", str(tmp_path / "larpy.db"))
+    headless = platform_support.DesktopEnvironment(
+        platform="linux",
+        is_wsl=False,
+        wslg=False,
+        display_server="none",
+        backend=None,
+        backend_label="No graphical display",
+        available=False,
+        reason="No graphical display detected.",
+        install_hint='pip install -e ".[linux-desktop]"',
+        global_hotkey_supported=False,
+        global_hotkey_reason="Global hotkeys are unavailable.",
+        notes=(),
+    )
+    monkeypatch.setattr(platform_support, "probe_desktop_environment", lambda: headless)
+
+    code = main(argv)
+
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "Desktop UI unavailable: No graphical display detected." in captured.err
+    assert "linux-desktop" in captured.err
+    assert "larpy --tui" in captured.err
+    assert captured.out == ""

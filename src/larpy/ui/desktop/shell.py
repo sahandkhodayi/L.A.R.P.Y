@@ -18,6 +18,10 @@ from larpy.storage.sqlite import SQLiteConversationStore
 from larpy.ui.desktop.bridge import DesktopBridge
 from larpy.ui.desktop.controller import DesktopRuntime, RuntimeInfo
 from larpy.ui.desktop.hotkey import GlobalHotkey, parse_hotkey
+from larpy.ui.desktop.platform_support import (
+    DesktopEnvironment,
+    probe_desktop_environment,
+)
 from larpy.ui.desktop.settings_store import (
     MAX_HEIGHT,
     MAX_WIDTH,
@@ -104,10 +108,14 @@ def _window_geometry(window: Any) -> tuple[int, int, int, int] | None:
     return width, height, x, y
 
 
-def run_desktop(settings: Settings) -> int:
+def run_desktop(settings: Settings, *, environment: DesktopEnvironment | None = None) -> int:
     """Launch the desktop UI. Returns a process exit code."""
     if not _INDEX_FILE.is_file():
         raise ConfigError(f"Desktop assets are missing: {_INDEX_FILE}")
+    env = probe_desktop_environment() if environment is None else environment
+    if not env.available:
+        reason = env.reason or "No supported desktop backend is available."
+        raise DesktopError(f"{reason} {env.install_hint}")
     parse_hotkey(settings.hotkey)
     try:
         import webview
@@ -121,7 +129,7 @@ def run_desktop(settings: Settings) -> int:
     preferences = settings_store.load()
     runtime = _build_runtime(settings)
     runtime.start()
-    bridge = DesktopBridge(runtime, settings_store)
+    bridge = DesktopBridge(runtime, settings_store, environment=env)
     hotkey: GlobalHotkey | None = None
     save_timer: threading.Timer | None = None
     timer_lock = threading.Lock()
@@ -218,11 +226,11 @@ def run_desktop(settings: Settings) -> int:
             print(f"L.A.R.P.Y. hotkey warning: {hotkey.error}", file=sys.stderr)
 
         try:
-            webview.start(private_mode=True)
+            webview.start(gui=env.pywebview_gui, private_mode=True)
         except Exception as exc:
             raise DesktopError(
                 f"Could not start the desktop window: {exc}. "
-                "On WSL/Linux run `larpy --tui`; the desktop shell requires Windows WebView2."
+                "On WSL/Linux install a pywebview GUI backend or run `larpy --tui`."
             ) from exc
     finally:
         with contextlib.suppress(Exception):

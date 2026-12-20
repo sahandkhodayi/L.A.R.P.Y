@@ -18,9 +18,16 @@ from larpy.ui.desktop.settings_store import (
 class DesktopBridge:
     """JS API object passed to pywebview. All methods are callable from JS."""
 
-    def __init__(self, runtime: DesktopRuntime, settings_store: DesktopSettingsStore) -> None:
+    def __init__(
+        self,
+        runtime: DesktopRuntime,
+        settings_store: DesktopSettingsStore,
+        *,
+        environment: Any | None = None,
+    ) -> None:
         self._runtime = runtime
         self._settings_store = settings_store
+        self._environment = environment
         self._window: Any | None = None
         self._preferences = settings_store.load()
         self._hotkey_active = False
@@ -64,6 +71,8 @@ class DesktopBridge:
     def bootstrap(self) -> dict[str, Any]:
         payload = self._runtime.bootstrap()
         payload["ui"] = self._preferences_payload()
+        if self._environment is not None and hasattr(self._environment, "to_dict"):
+            payload["platform"] = self._environment.to_dict()
         return payload
 
     def new_conversation(self) -> dict[str, Any]:

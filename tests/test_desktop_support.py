@@ -295,7 +295,9 @@ def test_global_hotkey_is_noop_off_windows() -> None:
     assert hotkey.supported is False
     assert hotkey.start() is False
     assert hotkey.active is False
-    assert hotkey.error is not None and "Windows" in hotkey.error
+    assert hotkey.error is not None
+    assert "hotkeys" in hotkey.error
+    assert "Ctrl+K" in hotkey.error
     hotkey.stop()
     assert calls == []
 
@@ -308,6 +310,7 @@ def test_run_desktop_wires_window_runtime_and_preferences(
 
     from larpy.config import Settings
     from larpy.ui.desktop import shell
+    from larpy.ui.desktop.platform_support import DesktopEnvironment
     from larpy.ui.desktop.settings_store import DesktopSettingsStore
 
     db_path = tmp_path / "larpy.db"
@@ -389,8 +392,22 @@ def test_run_desktop_wires_window_runtime_and_preferences(
     fake_webview.start = fake_start  # type: ignore[attr-defined]
     fake_webview.active_window = lambda: None  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "webview", fake_webview)
+    fake_environment = DesktopEnvironment(
+        platform="linux",
+        is_wsl=True,
+        wslg=True,
+        display_server="wayland",
+        backend="qt",
+        backend_label="WSLg · Qt + QtWebEngine",
+        available=True,
+        reason=None,
+        install_hint="pip install -e '.[linux-desktop]'",
+        global_hotkey_supported=False,
+        global_hotkey_reason="Global hotkeys are unavailable on Wayland/WSLg.",
+        notes=("WSLg note",),
+    )
 
-    assert shell.run_desktop(settings) == 0
+    assert shell.run_desktop(settings, environment=fake_environment) == 0
     assert captured["width"] == 760
     assert captured["height"] == 580
     assert captured["min_size"] == (520, 380)
@@ -398,10 +415,13 @@ def test_run_desktop_wires_window_runtime_and_preferences(
     assert captured["text_select"] is True
     assert captured["on_top"] is True
     assert captured["url"] == str(shell._INDEX_FILE)
-    assert captured["start_kwargs"] == {"private_mode": True}
+    assert captured["start_kwargs"] == {"gui": "qt", "private_mode": True}
     assert captured["js_api"].__class__.__name__ == "DesktopBridge"
     assert captured["bootstrap_during_run"]["ui"]["theme"] == "amber"
     assert captured["bootstrap_during_run"]["ui"]["hotkey_active"] is False
+    assert captured["bootstrap_during_run"]["platform"]["desktop_backend"] == (
+        "WSLg · Qt + QtWebEngine"
+    )
     assert "api_key" not in captured["bootstrap_during_run"]["settings"]
     # The backend is shut down after the GUI loop exits.
     with pytest.raises(DesktopError):

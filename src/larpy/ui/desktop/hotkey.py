@@ -1,15 +1,36 @@
-"""Global show/hide hotkey support (Windows RegisterHotKey; no-op elsewhere)."""
+"""Global show/hide hotkey support (Windows RegisterHotKey; no fake Linux support)."""
 
 from __future__ import annotations
 
 import contextlib
 import ctypes
+import os
 import sys
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 
 from larpy.errors import ConfigError
+
+
+def _unsupported_reason() -> str:
+    if sys.platform.startswith("linux"):
+        if os.environ.get("WAYLAND_DISPLAY"):
+            return (
+                "Global hotkeys are not supported on Wayland/WSLg. Use in-app shortcuts "
+                "(Ctrl+K, Ctrl+Shift+S) while the window is focused."
+            )
+        return (
+            "Global hotkeys are not implemented for Linux/X11 in this build. Use in-app "
+            "shortcuts (Ctrl+K, Ctrl+Shift+S) while the window is focused."
+        )
+    if sys.platform == "darwin":
+        return (
+            "Global hotkeys are not supported on macOS in this build. Use in-app shortcuts "
+            "(Ctrl+K, Ctrl+Shift+S) while the window is focused."
+        )
+    return "Global hotkeys are only supported on Windows."
+
 
 MOD_ALT = 0x0001
 MOD_CONTROL = 0x0002
@@ -133,7 +154,7 @@ class GlobalHotkey:
     def start(self) -> bool:
         """Register the hotkey and start the message loop. Returns whether it worked."""
         if not self.supported:
-            self.error = "Global hotkeys are only supported on Windows."
+            self.error = _unsupported_reason()
             return False
         if self._thread is not None:
             return self.active
