@@ -76,6 +76,34 @@ async def models(x_api_key: str | None = Header(default=None)) -> Any:
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail=f"Provider connection failed: {type(exc).__name__}") from exc
 
+@app.post("/api/test")
+async def test_provider(x_api_key: str | None = Header(default=None), model: str = DEFAULT_MODEL) -> dict[str, str]:
+    """Make a tiny non-streaming completion to verify key, route, and model together."""
+    key = require_key(x_api_key)
+    try:
+        async with httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=False) as client:
+            response = await client.post(
+                f"{PROVIDER_BASE_URL}/chat/completions",
+                headers={"Authorization": f"Bearer {key}"},
+                json={
+                    "model": model,
+                    "messages": [{"role": "user", "content": "Reply with exactly: L.A.R.P.Y. online"}],
+                    "max_tokens": 24,
+                    "stream": False,
+                },
+            )
+        if response.is_error:
+            raise HTTPException(status_code=response.status_code, detail=safe_error(response))
+        data = response.json()
+        answer = data.get("choices", [{}])[0].get("message", {}).get("content", "")
+        if not isinstance(answer, str) or not answer.strip():
+            raise HTTPException(status_code=502, detail="Provider returned an empty test response.")
+        return {"status": "ok", "model": str(data.get("model", model)), "reply": answer.strip()[:120]}
+    except httpx.TimeoutException as exc:
+        raise HTTPException(status_code=504, detail="Provider timed out during connection test.") from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"Provider network error: {type(exc).__name__}") from exc
+
 @app.post("/api/chat/completions")
 async def chat(payload: ChatRequest, x_api_key: str | None = Header(default=None)) -> StreamingResponse:
     key = require_key(x_api_key)
