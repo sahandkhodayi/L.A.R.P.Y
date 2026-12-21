@@ -250,3 +250,39 @@ parsing, and local asset checks without needing a GUI.
 - **Platform verification.** Developed and tested on Linux/WSL with Python
   3.12; code targets Python 3.11+ and uses cross-platform libraries (`pathlib`,
   Textual, SQLite, httpx), but has not yet been exercised on native Windows.
+
+
+## L.A.R.P.Y. Web + hosted Python API
+
+The GitHub Pages web client lives at `index.html`. It talks to a small FastAPI
+service defined in `api/main.py`; the Python service relays OpenAI-compatible
+streaming requests to TokenRouter. The browser sends its provider key in
+`X-API-Key` for each request. The backend does not persist or log that key.
+
+### Deploy the Python API (Render)
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/sahandkhodayi/L.A.R.P.Y)
+
+1. Open the Deploy to Render link and authorize Render to access this repository.
+2. Review the Blueprint. It creates a free Python web service named `larpy-api`.
+3. Deploy it and wait for the service health check at `/api/health` to pass.
+4. Copy the service's actual `https://...onrender.com` URL.
+5. Open the GitHub Pages website, open Settings, and replace the Python API URL
+   with that actual Render URL.
+6. Paste your TokenRouter API key and press **Test connection**. The test checks
+   backend health and calls TokenRouter's `/v1/models` endpoint to validate the key.
+7. Save settings and send a chat message.
+
+The current TokenRouter OpenAI-compatible base URL is
+`https://api.tokenrouter.io/v1`. The backend uses that endpoint by default.
+Do not paste API keys into GitHub, `render.yaml`, source code, or issue reports.
+
+### API endpoints
+
+- `GET /api/health` — service health.
+- `GET /api/models` — validates the supplied key and returns available models.
+- `POST /api/chat/completions` — streams chat-completion SSE from TokenRouter.
+
+The Render free web service may spin down after inactivity, so its first request
+after a quiet period can take longer while it wakes up. See
+[Render's free service behavior](https://render.com/docs/your-first-deploy).
