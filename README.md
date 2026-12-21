@@ -281,6 +281,7 @@ Do not paste API keys into GitHub, `render.yaml`, source code, or issue reports.
 
 - `GET /api/health` — service health.
 - `GET /api/models` — validates the supplied key and returns available models.
+- `POST /api/test` — sends a tiny real completion to validate the key and selected model.
 - `POST /api/chat/completions` — streams chat-completion SSE from TokenRouter.
 
 The Render free web service may spin down after inactivity, so its first request
