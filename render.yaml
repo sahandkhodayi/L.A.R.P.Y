@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: larpy-api
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements-api.txt
+    startCommand: uvicorn api.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: APP_ORIGIN
+        value: https://sahandkhodayi.github.io
+      - key: PROVIDER_BASE_URL
+        value: https://api.tokenrouter.io/v1
+      - key: DEFAULT_MODEL
+        value: deepseek/deepseek-v4.1-flash-1214-free
