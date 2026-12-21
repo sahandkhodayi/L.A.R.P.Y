@@ -312,7 +312,7 @@ def test_schema_version_is_current_and_has_recency_index(store: SQLiteConversati
     finally:
         connection.close()
 
-    assert version == 2
+    assert version == 3
     assert "idx_conversations_updated" in indexes
 
 
@@ -369,7 +369,7 @@ def test_version_1_database_migrates_without_losing_data(tmp_path: Path) -> None
         finally:
             connection.close()
 
-        assert version == 2
+        assert version == 3
         assert "idx_conversations_updated" in indexes
         assert raw_messages == [
             (1, "user", "Hello old data"),
@@ -393,7 +393,7 @@ def test_version_1_database_migrates_without_losing_data(tmp_path: Path) -> None
     try:
         connection = sqlite3.connect(db_path)
         try:
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 3
         finally:
             connection.close()
         assert [summary.conversation.title for summary in reopened.list_conversations()] == [

@@ -46,6 +46,22 @@ class ConversationSummary:
 
 
 @dataclass(frozen=True, slots=True)
+class MessageSource:
+    """Non-wire source metadata associated with a user message."""
+
+    kind: str
+    label: str
+    extraction_id: int | None = None
+
+    def to_dict(self) -> dict[str, str | int | None]:
+        return {
+            "kind": self.kind,
+            "label": self.label,
+            "extraction_id": self.extraction_id,
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class StoredMessage:
     """A persisted message belonging to a conversation."""
 
@@ -54,6 +70,7 @@ class StoredMessage:
     role: Role
     content: str
     created_at: datetime
+    source: MessageSource | None = None
 
     def to_chat_message(self) -> ChatMessage:
         return ChatMessage(role=self.role, content=self.content)

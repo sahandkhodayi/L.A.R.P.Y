@@ -6,7 +6,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from larpy.models import Conversation, ConversationSummary, Role, StoredMessage
+from larpy.models import (
+    Conversation,
+    ConversationSummary,
+    MessageSource,
+    Role,
+    StoredMessage,
+)
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -21,6 +27,7 @@ class MessageView:
     role: Role
     content: str
     created_at: datetime | None = None
+    source: MessageSource | None = None
 
     @classmethod
     def from_stored(cls, message: StoredMessage) -> MessageView:
@@ -29,6 +36,7 @@ class MessageView:
             role=message.role,
             content=message.content,
             created_at=message.created_at,
+            source=message.source,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -37,6 +45,7 @@ class MessageView:
             "role": self.role.value,
             "content": self.content,
             "created_at": _iso(self.created_at),
+            "source": None if self.source is None else self.source.to_dict(),
         }
 
 

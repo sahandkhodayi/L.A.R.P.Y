@@ -11,10 +11,12 @@ from larpy.errors import (
     InvalidInputError,
     ProviderResponseError,
 )
+from larpy.extraction.preview import wrap_extraction_for_provider
 from larpy.models import (
     ChatMessage,
     Conversation,
     ConversationSummary,
+    MessageSource,
     Role,
     StoredMessage,
     StreamComplete,
@@ -151,6 +153,10 @@ class ConversationService:
     def history(self, limit: int = 20) -> list[ConversationSummary]:
         return self._store.list_conversations(limit=limit)
 
+    def search_history(self, query: str, limit: int = 50) -> list[ConversationSummary]:
+        """Search local conversations by title and message contents."""
+        return self._store.search_conversations(query, limit=limit)
+
     def load_conversation(self, conversation_id: int) -> list[ChatMessage]:
         """Switch to a stored conversation and return its messages."""
         self._ensure_not_streaming("switch conversations")
@@ -180,7 +186,9 @@ class ConversationService:
         if self._conversation is not None and self._conversation.id == conversation_id:
             self._reset_active()
 
-    async def stream_reply(self, user_text: str) -> AsyncIterator[str]:
+    async def stream_reply(
+        self, user_text: str, *, source: MessageSource | None = None
+    ) -> AsyncIterator[str]:
         """Send a user message and stream back the assistant's reply.
 
         Yields text deltas. The user message is persisted before the request;
@@ -192,10 +200,10 @@ class ConversationService:
         if not text:
             raise InvalidInputError("Message cannot be empty.")
 
-        request_messages = self._build_request_messages(text)
+        request_messages = self._build_request_messages(text, source=source)
         self._streaming = True
         try:
-            self._record_user_message(text)
+            self._record_user_message(text, source=source)
 
             chunks: list[str] = []
             async for event in self._provider.stream_chat(request_messages, model=self._model):
@@ -235,26 +243,63 @@ class ConversationService:
         self._messages = [message.to_chat_message() for message in stored]
         self._records = list(stored)
 
-    def _build_request_messages(self, user_text: str) -> list[ChatMessage]:
+    def _build_request_messages(
+        self, user_text: str, *, source: MessageSource | None = None
+    ) -> list[ChatMessage]:
         messages: list[ChatMessage] = []
         if self._system_prompt:
             messages.append(ChatMessage(role=Role.SYSTEM, content=self._system_prompt))
-        messages.extend(self._messages)
-        messages.append(ChatMessage(role=Role.USER, content=user_text))
+        for index, message in enumerate(self._messages):
+            record = self._records[index] if index < len(self._records) else None
+            if (
+                record is not None
+                and record.source is not None
+                and record.source.kind == "extraction"
+                and message.role is Role.USER
+            ):
+                messages.append(
+                    ChatMessage(
+                        role=Role.USER,
+                        content=wrap_extraction_for_provider(message.content),
+                    )
+                )
+            else:
+                messages.append(message)
+        final_content = (
+            wrap_extraction_for_provider(user_text)
+            if source is not None and source.kind == "extraction"
+            else user_text
+        )
+        messages.append(ChatMessage(role=Role.USER, content=final_content))
         return messages
 
-    def _record_user_message(self, text: str) -> None:
+    def _record_user_message(self, text: str, *, source: MessageSource | None = None) -> None:
         if self._conversation is None:
             conversation = self._store.create_conversation(_make_title(text))
             try:
-                stored = self._store.add_message(conversation.id, Role.USER, text)
+                stored = (
+                    self._store.add_message(conversation.id, Role.USER, text)
+                    if source is None
+                    else self._store.add_message(conversation.id, Role.USER, text, source=source)
+                )
             except Exception:
                 with contextlib.suppress(Exception):
                     self._store.delete_conversation(conversation.id)
                 raise
             self._conversation = replace(conversation, updated_at=stored.created_at)
         else:
-            stored = self._store.add_message(self._conversation.id, Role.USER, text)
+            stored = (
+                self._store.add_message(self._conversation.id, Role.USER, text)
+                if source is None
+                else self._store.add_message(self._conversation.id, Role.USER, text, source=source)
+            )
             self._conversation = replace(self._conversation, updated_at=stored.created_at)
         self._messages.append(ChatMessage(role=Role.USER, content=text))
         self._records.append(stored)
+        if (
+            source is not None
+            and source.extraction_id is not None
+            and self._conversation is not None
+        ):
+            with contextlib.suppress(Exception):
+                self._store.link_extraction(source.extraction_id, self._conversation.id, stored.id)

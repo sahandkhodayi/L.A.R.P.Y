@@ -26,6 +26,7 @@ def test_message_view_from_stored_and_to_dict() -> None:
         "role": "assistant",
         "content": "hello",
         "created_at": created.isoformat(),
+        "source": None,
     }
 
 
@@ -37,6 +38,23 @@ def test_message_view_allows_missing_id_and_timestamp() -> None:
         "role": "user",
         "content": "hello",
         "created_at": None,
+        "source": None,
+    }
+
+
+def test_message_view_includes_source_metadata() -> None:
+    from larpy.models import MessageSource
+
+    view = MessageView(
+        id=1,
+        role=Role.USER,
+        content="extracted",
+        source=MessageSource(kind="extraction", label="Captured page · 12:45", extraction_id=4),
+    )
+    assert view.to_dict()["source"] == {
+        "kind": "extraction",
+        "label": "Captured page · 12:45",
+        "extraction_id": 4,
     }
 
 
