@@ -34,6 +34,9 @@ class Message(BaseModel):
     role: str
     content: str | list[dict[str, Any]]
 
+class TestRequest(BaseModel):
+    model: str = Field(default=DEFAULT_MODEL, min_length=1, max_length=200)
+
 class ChatRequest(BaseModel):
     model: str = Field(default=DEFAULT_MODEL, min_length=1, max_length=200)
     messages: list[Message] = Field(min_length=1, max_length=100)
@@ -77,7 +80,7 @@ async def models(x_api_key: str | None = Header(default=None)) -> Any:
         raise HTTPException(status_code=502, detail=f"Provider connection failed: {type(exc).__name__}") from exc
 
 @app.post("/api/test")
-async def test_provider(x_api_key: str | None = Header(default=None), model: str = DEFAULT_MODEL) -> dict[str, str]:
+async def test_provider(payload: TestRequest, x_api_key: str | None = Header(default=None)) -> dict[str, str]:
     """Make a tiny non-streaming completion to verify key, route, and model together."""
     key = require_key(x_api_key)
     try:
@@ -86,7 +89,7 @@ async def test_provider(x_api_key: str | None = Header(default=None), model: str
                 f"{PROVIDER_BASE_URL}/chat/completions",
                 headers={"Authorization": f"Bearer {key}"},
                 json={
-                    "model": model,
+                    "model": payload.model,
                     "messages": [{"role": "user", "content": "Reply with exactly: L.A.R.P.Y. online"}],
                     "max_tokens": 24,
                     "stream": False,
@@ -98,7 +101,7 @@ async def test_provider(x_api_key: str | None = Header(default=None), model: str
         answer = data.get("choices", [{}])[0].get("message", {}).get("content", "")
         if not isinstance(answer, str) or not answer.strip():
             raise HTTPException(status_code=502, detail="Provider returned an empty test response.")
-        return {"status": "ok", "model": str(data.get("model", model)), "reply": answer.strip()[:120]}
+        return {"status": "ok", "model": str(data.get("model", payload.model)), "reply": answer.strip()[:120]}
     except httpx.TimeoutException as exc:
         raise HTTPException(status_code=504, detail="Provider timed out during connection test.") from exc
     except httpx.HTTPError as exc:
