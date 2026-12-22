@@ -8,7 +8,7 @@ services:
     healthCheckPath: /api/health
     envVars:
       - key: APP_ORIGIN
-        value: https://sahandkhodayi.github.io
+        value: https://larpsociety.ir
       - key: PROVIDER_BASE_URL
         value: https://api.tokenrouter.io/v1
       - key: DEFAULT_MODEL
