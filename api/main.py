@@ -16,7 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-APP_ORIGIN = os.getenv("APP_ORIGIN", "https://sahandkhodayi.github.io").rstrip("/")
+APP_ORIGIN = os.getenv("APP_ORIGIN", "https://larpsociety.ir").rstrip("/")
 PROVIDER_BASE_URL = os.getenv("PROVIDER_BASE_URL", "https://api.tokenrouter.io/v1").rstrip("/")
 DEFAULT_MODEL = os.getenv("DEFAULT_MODEL", "deepseek/deepseek-v4.1-flash-1214-free")
 TIMEOUT = httpx.Timeout(connect=15.0, read=180.0, write=30.0, pool=15.0)
