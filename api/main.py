@@ -17,6 +17,16 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 APP_ORIGIN = os.getenv("APP_ORIGIN", "https://larpsociety.ir").rstrip("/")
+ALLOWED_ORIGINS = list(dict.fromkeys([
+    APP_ORIGIN,
+    "https://larpsociety.ir",
+    "http://larpsociety.ir",
+    "https://www.larpsociety.ir",
+    "http://www.larpsociety.ir",
+    "https://sahandkhodayi.github.io",
+    "http://localhost:8000",
+    "http://127.0.0.1:8000",
+]))
 PROVIDER_BASE_URL = os.getenv("PROVIDER_BASE_URL", "https://api.tokenrouter.io/v1").rstrip("/")
 DEFAULT_MODEL = os.getenv("DEFAULT_MODEL", "deepseek/deepseek-v4.1-flash-1214-free")
 TIMEOUT = httpx.Timeout(connect=15.0, read=180.0, write=30.0, pool=15.0)
@@ -24,7 +34,7 @@ TIMEOUT = httpx.Timeout(connect=15.0, read=180.0, write=30.0, pool=15.0)
 app = FastAPI(title="L.A.R.P.Y. API", version="1.0.0")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[APP_ORIGIN, "http://localhost:8000", "http://127.0.0.1:8000"],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=False,
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Content-Type", "X-API-Key"],
