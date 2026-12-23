@@ -58,7 +58,7 @@ def _snippet(text: str, limit: int = 80) -> str:
 def normalize_ocr_blocks(raw_blocks: Sequence[Mapping[str, Any]]) -> tuple[ExtractionBlock, ...]:
     """Map Pix2Text-style raw block dictionaries into typed extraction blocks."""
     blocks: list[ExtractionBlock] = []
-    for index, raw in enumerate(raw_blocks):
+    for raw in raw_blocks:
         if not isinstance(raw, Mapping):
             continue
         raw_type = str(raw.get("type", "unknown")).strip().lower()
