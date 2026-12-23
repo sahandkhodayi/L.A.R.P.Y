@@ -17,9 +17,10 @@ from larpy.errors import (
     DesktopError,
     InvalidInputError,
     ProviderConnectionError,
+    ProviderResponseError,
     StorageError,
 )
-from larpy.models import ChatMessage, Role, StreamComplete, TextDelta
+from larpy.models import ChatMessage, ConnectionTestResult, Role, StreamComplete, TextDelta
 from larpy.storage.sqlite import SQLiteConversationStore
 from larpy.ui.desktop import controller as controller_module
 from larpy.ui.desktop.controller import DesktopRuntime, RuntimeInfo
@@ -119,6 +120,57 @@ class RuntimeHarness:
 
 def _open_store(db_path: Path) -> SQLiteConversationStore:
     return SQLiteConversationStore(db_path)
+
+
+def test_runtime_connection_diagnostics_and_search(tmp_path: Path) -> None:
+    class DiagnosticsProvider(FakeProvider):
+        async def test_connection(self, *, model: str) -> ConnectionTestResult:
+            return ConnectionTestResult(model=model, reply="L.A.R.P.Y. online", latency_ms=42)
+
+        async def list_models(self) -> list[str]:
+            return ["deepseek/deepseek-v4.1-flash-1214-free", "provider/other"]
+
+    def seed(store: SQLiteConversationStore) -> None:
+        first = store.create_conversation("Calculus notes")
+        store.add_message(first.id, Role.USER, "Explain integrals and derivatives")
+        second = store.create_conversation("Unrelated chat")
+        store.add_message(second.id, Role.USER, "Hello there")
+
+    provider = DiagnosticsProvider(chunks_handler("ok"))
+    harness = RuntimeHarness(tmp_path, provider=provider, seed=seed).start()
+    try:
+        result = harness.runtime.test_connection()
+        assert result == {
+            "status": "ok",
+            "model": "test/model",
+            "reply": "L.A.R.P.Y. online",
+            "latency_ms": 42,
+        }
+        discovered = harness.runtime.list_models()
+        assert discovered["model"] == "test/model"
+        assert discovered["models"][-1] == "provider/other"
+
+        found = harness.runtime.search_conversations("integrals")
+        assert [item["title"] for item in found["conversations"]] == ["Calculus notes"]
+        everything = harness.runtime.search_conversations("")
+        assert len(everything["conversations"]) == 2
+        with pytest.raises(InvalidInputError):
+            harness.runtime.search_conversations(123)
+        with pytest.raises(InvalidInputError):
+            harness.runtime.search_conversations("x" * 201)
+    finally:
+        harness.close()
+
+
+def test_provider_without_diagnostics_reports_clear_error(tmp_path: Path) -> None:
+    harness = RuntimeHarness(tmp_path).start()
+    try:
+        with pytest.raises(ProviderResponseError, match="does not support connection"):
+            harness.runtime.test_connection()
+        with pytest.raises(ProviderResponseError, match="does not support model discovery"):
+            harness.runtime.list_models()
+    finally:
+        harness.close()
 
 
 def test_bootstrap_restores_existing_conversation_and_metadata(tmp_path: Path) -> None:

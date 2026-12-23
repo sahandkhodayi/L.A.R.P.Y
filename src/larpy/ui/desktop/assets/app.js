@@ -1,4 +1,5 @@
 import { renderMarkdown } from "./markdown.js";
+import { icon } from "./icons.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -8,6 +9,11 @@ const els = {
   btnSettingsTop: $("btn-settings-top"),
   btnNewChat: $("btn-new-chat"),
   conversationList: $("conversation-list"),
+  conversationSearch: $("conversation-search"),
+  conversationCount: $("conversation-count"),
+  connectionStatus: $("connection-status"),
+  connectionDot: $("connection-dot"),
+  connectionText: $("connection-text"),
   modelIndicator: $("model-indicator"),
   hotkeyIndicator: $("hotkey-indicator"),
   btnSettings: $("btn-settings"),
@@ -38,6 +44,9 @@ const els = {
   modelForm: $("model-form"),
   modelCurrent: $("model-current"),
   modelInput: $("model-input"),
+  modelOptions: $("model-options"),
+  modelRefresh: $("model-refresh"),
+  modelDiscoveryStatus: $("model-discovery-status"),
   modelError: $("model-error"),
   settingsModal: $("settings-modal"),
   settingsTheme: $("settings-theme"),
@@ -52,6 +61,11 @@ const els = {
   settingsDbPath: $("settings-db-path"),
   settingsVersion: $("settings-version"),
   settingsChangeModel: $("settings-change-model"),
+  settingsCredentials: $("settings-credentials"),
+  settingsConnectionResult: $("settings-connection-result"),
+  settingsTestConnection: $("settings-test-connection"),
+  settingsRefreshModels: $("settings-refresh-models"),
+  settingsModelStatus: $("settings-model-status"),
   settingsSave: $("settings-save"),
   readerModal: $("reader-modal"),
   readerHistory: $("reader-history"),
@@ -69,12 +83,27 @@ const els = {
   readerWarnings: $("reader-warnings"),
   readerMarkdown: $("reader-markdown"),
   readerPreview: $("reader-preview"),
+  readerZoomOut: $("reader-zoom-out"),
+  readerZoomIn: $("reader-zoom-in"),
+  readerZoomReset: $("reader-zoom-reset"),
+  readerZoomLevel: $("reader-zoom-level"),
   readerSendRow: $("reader-send-row"),
   readerMode: $("reader-mode"),
+  readerModeHint: $("reader-mode-hint"),
+  readerQuestionWrap: $("reader-question-wrap"),
   readerQuestion: $("reader-question"),
   readerOcr: $("reader-ocr"),
   readerSave: $("reader-save"),
   readerSend: $("reader-send"),
+};
+
+const READER_MODE_HINTS = {
+  explain: "Structured explanation of concepts and definitions.",
+  math_tutor: "Step-by-step equations, rules, and intermediate steps.",
+  solve: "Identify the problem and solve it with clear reasoning.",
+  notes: "Organized study notes, formulas, and a concise summary.",
+  quiz: "Practice questions with answers grounded in the page.",
+  ask: "Ask a specific question about the extracted page.",
 };
 
 const state = {
@@ -111,11 +140,17 @@ const state = {
   pendingRenameId: null,
   pendingDeleteId: null,
   toastTimer: null,
+  searchQuery: "",
+  searchTimer: null,
+  searchRequestId: 0,
+  connection: { status: "idle", message: "Connection not verified", detail: "" },
+  discoveredModels: [],
   reader: {
     open: false,
     busy: false,
     extraction: null,
     extractions: [],
+    zoom: 100,
     capabilities: {
       capture: null,
       ocr: { available: false, engine: null, version: null, reason: "" },
@@ -195,6 +230,240 @@ function showToast(message, isError = false) {
   }, 3600);
 }
 
+async function copyText(text) {
+  const value = String(text ?? "");
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(value);
+      return;
+    }
+  } catch {
+    /* fall back to execCommand below */
+  }
+  const helper = document.createElement("textarea");
+  helper.value = value;
+  helper.setAttribute("readonly", "");
+  helper.style.position = "fixed";
+  helper.style.opacity = "0";
+  document.body.appendChild(helper);
+  helper.select();
+  let copied = false;
+  try {
+    copied = document.execCommand("copy");
+  } finally {
+    helper.remove();
+  }
+  if (!copied) throw new Error("Clipboard is unavailable.");
+}
+
+async function handleCopyAction(event) {
+  const codeBtn = event.target.closest('[data-action="copy-code"]');
+  if (codeBtn) {
+    event.preventDefault();
+    const wrap = codeBtn.closest(".code-block-wrap");
+    const code = wrap ? wrap.querySelector("pre code") : null;
+    if (!code) return true;
+    try {
+      await copyText(code.textContent || "");
+      codeBtn.textContent = "Copied";
+      codeBtn.classList.add("copied");
+      setTimeout(() => {
+        if (codeBtn.isConnected) {
+          codeBtn.textContent = "Copy";
+          codeBtn.classList.remove("copied");
+        }
+      }, 1400);
+    } catch (error) {
+      showToast(`Could not copy code: ${error.message}`, true);
+    }
+    return true;
+  }
+  const msgBtn = event.target.closest('[data-action="copy-message"]');
+  if (msgBtn) {
+    event.preventDefault();
+    const article = msgBtn.closest(".message");
+    const key = article ? article.dataset.key : null;
+    const message = state.messages.find((item) => item.key === key);
+    if (!message) return true;
+    try {
+      await copyText(message.content);
+      const label = msgBtn.querySelector("span");
+      msgBtn.classList.add("copied");
+      if (label) label.textContent = "Copied";
+      setTimeout(() => {
+        if (msgBtn.isConnected) {
+          msgBtn.classList.remove("copied");
+          if (label) label.textContent = "Copy";
+        }
+      }, 1400);
+    } catch (error) {
+      showToast(`Could not copy message: ${error.message}`, true);
+    }
+    return true;
+  }
+  return false;
+}
+
+function setConnectionState(status, message, detail = "") {
+  state.connection = { status, message: String(message || ""), detail: String(detail || "") };
+  renderConnectionStatus();
+}
+
+function renderConnectionStatus() {
+  if (!els.connectionStatus || !els.connectionDot || !els.connectionText) return;
+  const connection = state.connection || { status: "idle", message: "Connection not verified", detail: "" };
+  els.connectionStatus.className = `connection-pill ${connection.status}`;
+  els.connectionDot.className = `status-dot ${connection.status}`;
+  els.connectionText.textContent = connection.message;
+  const title =
+    connection.status === "ok"
+      ? `Connected. ${connection.detail}`
+      : connection.status === "error"
+        ? `Connection issue: ${connection.detail || connection.message}`
+        : connection.status === "testing"
+          ? "Running a real minimal provider completion..."
+          : "Connection not verified yet. Open Settings to run a real connection test.";
+  els.connectionStatus.title = title;
+  renderSettingsConnection();
+}
+
+function renderSettingsConnection() {
+  if (!els.settingsConnectionResult) return;
+  const connection = state.connection || { status: "idle", message: "", detail: "" };
+  const box = els.settingsConnectionResult;
+  if (connection.status === "idle") {
+    box.className = "connection-result";
+    box.textContent =
+      "Not verified yet. A successful test sends a tiny real completion request to the active model.";
+    return;
+  }
+  if (connection.status === "testing") {
+    box.className = "connection-result testing";
+    box.textContent = connection.detail || "Contacting backend and provider…";
+    return;
+  }
+  if (connection.status === "ok") {
+    box.className = "connection-result ok";
+    box.textContent = `Connected. ${connection.detail}`;
+    return;
+  }
+  box.className = "connection-result error";
+  box.textContent = `Connection failed: ${connection.detail || connection.message}`;
+}
+
+function populateModelOptions() {
+  if (!els.modelOptions) return;
+  els.modelOptions.replaceChildren();
+  for (const model of state.discoveredModels) {
+    const option = document.createElement("option");
+    option.value = model;
+    els.modelOptions.appendChild(option);
+  }
+}
+
+async function discoverModels(statusEl) {
+  const status = statusEl || els.settingsModelStatus;
+  if (status) status.textContent = "Discovering models from the provider…";
+  els.settingsRefreshModels.disabled = true;
+  els.modelRefresh.disabled = true;
+  try {
+    const data = await apiCall("list_models");
+    const models = Array.isArray(data && data.models) ? data.models : [];
+    state.discoveredModels = models;
+    populateModelOptions();
+    if (status) {
+      const currentKnown = models.includes(state.model);
+      status.textContent = `${models.length} model${models.length === 1 ? "" : "s"} available${
+        currentKnown ? "" : ` (active model ${state.model} not listed)`
+      }.`;
+    }
+    showToast(`${models.length} models discovered.`);
+  } catch (error) {
+    if (status) status.textContent = `Model discovery failed: ${error.message}`;
+  } finally {
+    els.settingsRefreshModels.disabled = false;
+    els.modelRefresh.disabled = false;
+  }
+}
+
+async function testProviderConnection() {
+  if (els.settingsTestConnection.disabled) return;
+  els.settingsTestConnection.disabled = true;
+  const originalLabel = els.settingsTestConnection.textContent;
+  els.settingsTestConnection.textContent = "Testing…";
+  setConnectionState(
+    "testing",
+    "Testing connection…",
+    "Sending a real minimal completion request to the active model…",
+  );
+  try {
+    const result = await apiCall("test_connection");
+    const detail = `${result.model} replied "${result.reply}" in ${result.latency_ms} ms.`;
+    setConnectionState("ok", "Connected", detail);
+    showToast("Connection verified with a real completion.");
+  } catch (error) {
+    setConnectionState("error", "Connection failed", error.message);
+    showToast("Connection test failed.", true);
+  } finally {
+    els.settingsTestConnection.disabled = false;
+    els.settingsTestConnection.textContent = originalLabel;
+  }
+}
+
+async function runConversationSearch(query, requestId) {
+  try {
+    const data = await apiCall("search_conversations", query);
+    if (requestId !== state.searchRequestId) return;
+    if (Array.isArray(data && data.conversations)) {
+      state.conversations = data.conversations;
+      renderSidebar();
+    }
+  } catch (error) {
+    if (requestId === state.searchRequestId) {
+      showToast(`Search failed: ${error.message}`, true);
+    }
+  }
+}
+
+function resetConversationSearch() {
+  state.searchQuery = "";
+  if (els.conversationSearch) els.conversationSearch.value = "";
+  if (state.searchTimer) {
+    clearTimeout(state.searchTimer);
+    state.searchTimer = null;
+  }
+  state.searchRequestId += 1;
+}
+
+function scheduleConversationSearch() {
+  state.searchQuery = els.conversationSearch.value.trim();
+  if (state.searchTimer) clearTimeout(state.searchTimer);
+  const query = state.searchQuery;
+  const requestId = ++state.searchRequestId;
+  state.searchTimer = setTimeout(() => {
+    state.searchTimer = null;
+    runConversationSearch(query, requestId);
+  }, 180);
+}
+
+function refreshConversationSearch() {
+  if (!state.searchQuery) return;
+  if (state.searchTimer) {
+    clearTimeout(state.searchTimer);
+    state.searchTimer = null;
+  }
+  const query = state.searchQuery;
+  const requestId = ++state.searchRequestId;
+  runConversationSearch(query, requestId);
+}
+
+function clearTransientTurnState() {
+  state.notices = [];
+  state.messages = state.messages.filter(
+    (message) => !(message.role === "assistant" && message.status === "partial · not saved"),
+  );
+}
+
 function activeModal() {
   return document.querySelector(".modal-backdrop:not(.hidden)");
 }
@@ -250,6 +519,9 @@ function applyBootstrap(data) {
   state.activeTurnId = null;
   state.cancelRequested = false;
   state.liveAssistantKey = null;
+  resetConversationSearch();
+  state.connection = { status: "idle", message: "Connection not verified", detail: "" };
+  populateModelOptions();
   applyPreferencesPayload(data.ui || {});
   applyReaderState(data.reader || {});
   if (data.startup_error) {
@@ -281,6 +553,7 @@ function applyStatePayload(data, { replaceMessages = false, clearNotices = false
     state.liveAssistantKey = null;
   }
   renderAll(false);
+  refreshConversationSearch();
 }
 
 function modelDisplayName(model) {
@@ -321,10 +594,17 @@ function renderHeader() {
 
 function renderSidebar() {
   els.conversationList.replaceChildren();
+  if (els.conversationCount) {
+    els.conversationCount.textContent = state.conversations.length
+      ? String(state.conversations.length)
+      : "";
+  }
   if (!state.conversations.length) {
     const empty = document.createElement("div");
     empty.className = "conversation-empty";
-    empty.textContent = "No conversations yet. Start a new chat.";
+    empty.textContent = state.searchQuery
+      ? `No conversations match "${state.searchQuery}".`
+      : "No conversations yet. Start a new chat or open the Reader.";
     els.conversationList.appendChild(empty);
     return;
   }
@@ -358,19 +638,25 @@ function renderSidebar() {
     renameBtn.dataset.action = "rename";
     renameBtn.title = "Rename conversation";
     renameBtn.setAttribute("aria-label", "Rename conversation");
-    renameBtn.textContent = "✎";
+    renameBtn.innerHTML = icon("edit", 13);
     const deleteBtn = document.createElement("button");
     deleteBtn.type = "button";
     deleteBtn.className = "conv-action delete";
     deleteBtn.dataset.action = "delete";
     deleteBtn.title = "Delete conversation";
     deleteBtn.setAttribute("aria-label", "Delete conversation");
-    deleteBtn.textContent = "×";
+    deleteBtn.innerHTML = icon("trash", 13);
     actions.append(renameBtn, deleteBtn);
 
     item.append(main, actions);
     els.conversationList.appendChild(item);
   }
+}
+
+function sourceModeLabel(source) {
+  if (!source) return "page";
+  const kind = String(source.kind || "extraction");
+  return kind.includes(":") ? kind.split(":")[1].replaceAll("_", " ") : "page";
 }
 
 function buildMessageElement(message) {
@@ -388,9 +674,7 @@ function buildMessageElement(message) {
   if (message.source && message.source.label) {
     const badge = document.createElement("span");
     badge.className = "msg-source-badge";
-    const kind = String(message.source.kind || "extraction");
-    const mode = kind.includes(":") ? kind.split(":")[1].replaceAll("_", " ") : "page";
-    badge.textContent = `Reader · ${mode}`;
+    badge.textContent = `Reader · ${sourceModeLabel(message.source)}`;
     badge.title = message.source.label;
     meta.appendChild(badge);
   }
@@ -408,10 +692,24 @@ function buildMessageElement(message) {
     if (message.streaming) status.classList.add("streaming-status");
     meta.appendChild(status);
   }
+
+  const actions = document.createElement("div");
+  actions.className = "message-actions";
+  const copyBtn = document.createElement("button");
+  copyBtn.type = "button";
+  copyBtn.className = "copy-btn";
+  copyBtn.dataset.action = "copy-message";
+  copyBtn.title = "Copy message";
+  copyBtn.setAttribute("aria-label", "Copy message");
+  copyBtn.innerHTML = `${icon("copy", 12)}<span>Copy</span>`;
+  actions.appendChild(copyBtn);
+  meta.appendChild(actions);
   article.appendChild(meta);
 
   const body = document.createElement("div");
   body.className = "message-body";
+  const isReaderSource =
+    message.role === "user" && message.source && String(message.source.kind || "").startsWith("extraction");
   if (message.role === "assistant") {
     body.classList.add("markdown-body");
     const isStreaming = Boolean(message.streaming);
@@ -424,6 +722,17 @@ function buildMessageElement(message) {
       body.innerHTML =
         '<span class="thinking-line"><span class="thinking-dots">•••</span> Thinking…</span>';
     }
+  } else if (isReaderSource) {
+    const details = document.createElement("details");
+    details.className = "reader-context-card";
+    const summary = document.createElement("summary");
+    const label = message.source && message.source.label ? message.source.label : "Extracted page";
+    summary.textContent = `Page context · ${sourceModeLabel(message.source)} · ${label}`;
+    const content = document.createElement("div");
+    content.className = "markdown-body reader-context-body";
+    content.innerHTML = renderMarkdown(message.content);
+    details.append(summary, content);
+    body.appendChild(details);
   } else {
     body.textContent = message.content;
   }
@@ -466,6 +775,7 @@ function renderComposerState() {
 function renderAll(forceScroll = false) {
   renderSidebar();
   renderHeader();
+  renderConnectionStatus();
   renderMessages(forceScroll);
   renderComposerState();
 }
@@ -504,12 +814,17 @@ function populateSettings() {
   const timeout = settings.request_timeout;
   els.settingsTimeout.textContent = timeout ? `${timeout}s` : "";
   els.settingsCapabilities.textContent = capabilitiesLabel();
+  els.settingsCredentials.textContent = settings.credentials_configured
+    ? "Configured via environment (.env) · hidden"
+    : "Not configured";
   els.settingsDbPath.textContent = settings.db_path || "";
   els.settingsVersion.textContent = state.app.version || "";
+  renderSettingsConnection();
 }
 
 function openSettings() {
   populateSettings();
+  if (els.settingsModelStatus) els.settingsModelStatus.textContent = "";
   openModal(els.settingsModal);
 }
 
@@ -539,9 +854,13 @@ function openModelModal() {
   els.modelInput.value = state.model;
   els.modelError.classList.add("hidden");
   els.modelError.textContent = "";
+  els.modelDiscoveryStatus.textContent = state.discoveredModels.length
+    ? `${state.discoveredModels.length} discovered models available.`
+    : "";
   openModal(els.modelModal);
   els.modelInput.focus();
   els.modelInput.select();
+  if (!state.discoveredModels.length) discoverModels(els.modelDiscoveryStatus);
 }
 
 async function newConversation() {
@@ -552,6 +871,7 @@ async function newConversation() {
   }
   try {
     const data = await apiCall("new_conversation");
+    resetConversationSearch();
     applyStatePayload(data, { replaceMessages: true, clearNotices: true });
     els.input.focus();
   } catch (error) {
@@ -583,6 +903,7 @@ async function sendCurrentMessage() {
 
   els.input.value = "";
   autoResizeInput();
+  clearTransientTurnState();
 
   const userMessage = {
     key: nextKey(),
@@ -736,7 +1057,9 @@ function handleTurnComplete(event) {
   state.activeConversation = event.active_conversation || null;
   if (typeof event.model === "string") state.model = event.model;
   if (event.capabilities) state.capabilities = { ...state.capabilities, ...event.capabilities };
+  setConnectionState("ok", "Connected", `Last reply completed with ${state.model}.`);
   renderAll(true);
+  refreshConversationSearch();
   els.input.focus();
 }
 
@@ -784,7 +1107,11 @@ function handleTurnStopped(event, kind) {
   if ("active_conversation" in event) state.activeConversation = event.active_conversation || null;
   if (typeof event.model === "string") state.model = event.model;
   if (event.capabilities) state.capabilities = { ...state.capabilities, ...event.capabilities };
+  if (kind === "error") {
+    setConnectionState("error", "Connection issue", event.message || "Provider request failed.");
+  }
   renderAll(true);
+  refreshConversationSearch();
   els.input.focus();
 }
 
@@ -886,6 +1213,11 @@ async function submitModel(event) {
     renderHeader();
     renderComposerState();
     closeModal(els.modelModal);
+    setConnectionState(
+      "idle",
+      "Connection not verified",
+      "Run Test connection to verify the newly selected model.",
+    );
     showToast(`Model switched to ${state.model} for this session.`);
   } catch (error) {
     els.modelError.textContent = error.message;
@@ -938,21 +1270,31 @@ function renderReaderCapabilities() {
   if (!els.readerCapabilities) return;
   const capture = state.reader.capabilities.capture;
   const ocr = state.reader.capabilities.ocr || {};
-  const parts = [];
+  els.readerCapabilities.replaceChildren();
+  const addChip = (text, ok = true, title = "") => {
+    const chip = document.createElement("div");
+    chip.className = `capability-chip${ok ? "" : " warn"}`;
+    chip.textContent = text;
+    if (title) chip.title = title;
+    els.readerCapabilities.appendChild(chip);
+  };
   if (!capture) {
-    parts.push("Reader backend unavailable.");
+    addChip("Reader backend unavailable", false);
   } else {
-    if (capture.region) parts.push("Region capture ready.");
-    else if (capture.fullscreen) parts.push("Full-screen capture ready.");
-    else parts.push("Screen capture unavailable here; import an image file, drop, or paste.");
+    addChip(capture.region ? "Region capture ready" : "Region capture unavailable", Boolean(capture.region));
+    addChip(capture.fullscreen ? "Full-screen capture ready" : "Full-screen capture unavailable", Boolean(capture.fullscreen));
+    addChip("Import · drag/drop · clipboard paste", Boolean(capture.image_import));
   }
   if (ocr.available) {
-    parts.push(`Local OCR ready: ${ocr.engine || "OCR"}${ocr.version ? ` ${ocr.version}` : ""} (CPU only).`);
+    const suffix = ocr.version ? ` ${ocr.version}` : "";
+    addChip(`Local OCR: ${ocr.engine || "OCR"}${suffix} · CPU`, true);
   } else {
-    parts.push(`Local OCR unavailable: ${ocr.reason || "install the OCR extra."}`);
+    addChip(
+      `Local OCR unavailable${ocr.reason ? ` — ${ocr.reason}` : ""}`,
+      false,
+      ocr.reason || "Install the optional OCR extra.",
+    );
   }
-  els.readerCapabilities.textContent = parts.join(" ");
-  els.readerCapabilities.classList.toggle("warn", !ocr.available || !capture);
 }
 
 function renderReaderHistory() {
@@ -962,7 +1304,7 @@ function renderReaderHistory() {
   if (!state.reader.extractions.length) {
     const empty = document.createElement("div");
     empty.className = "reader-hint";
-    empty.textContent = "No pages yet.";
+    empty.textContent = "No saved pages yet.";
     els.readerHistory.appendChild(empty);
     return;
   }
@@ -972,13 +1314,35 @@ function renderReaderHistory() {
     const open = document.createElement("button");
     open.type = "button";
     open.className = "reader-history-open";
-    open.textContent = item.source_label || `Page #${item.id}`;
     open.title = item.preview || item.source_label || "";
+    const title = document.createElement("span");
+    title.className = "reader-history-title";
+    title.textContent = item.source_label || `Page #${item.id}`;
+    const preview = document.createElement("span");
+    preview.className = "reader-history-preview";
+    preview.textContent = item.preview || "No extracted text yet";
+    const meta = document.createElement("span");
+    meta.className = "reader-history-meta";
+    const status = document.createElement("span");
+    status.textContent = item.status || "captured";
+    meta.appendChild(status);
+    if (Number(item.warning_count || 0) > 0) {
+      const warn = document.createElement("span");
+      warn.className = "warn";
+      warn.textContent = `${item.warning_count} warning${item.warning_count === 1 ? "" : "s"}`;
+      meta.appendChild(warn);
+    }
+    if (item.has_image) {
+      const img = document.createElement("span");
+      img.textContent = "image saved";
+      meta.appendChild(img);
+    }
+    open.append(title, preview, meta);
     open.addEventListener("click", () => loadReaderExtraction(item.id));
     const del = document.createElement("button");
     del.type = "button";
     del.className = "reader-history-delete";
-    del.textContent = "×";
+    del.innerHTML = icon("trash", 13);
     del.title = "Delete saved page";
     del.setAttribute("aria-label", `Delete saved page ${item.id}`);
     del.addEventListener("click", () => deleteReaderExtraction(item.id));
@@ -992,11 +1356,35 @@ function setReaderStatus(message, isError = false) {
   if (!message) {
     els.readerStatus.textContent = "";
     els.readerStatus.classList.add("hidden");
+    els.readerStatus.classList.remove("busy", "error");
     return;
   }
   els.readerStatus.textContent = String(message);
   els.readerStatus.classList.toggle("error", Boolean(isError));
+  els.readerStatus.classList.toggle("busy", Boolean(state.reader.busy) && !isError);
   els.readerStatus.classList.remove("hidden");
+}
+
+function updateReaderModeUi() {
+  if (!els.readerMode) return;
+  const mode = els.readerMode.value || "explain";
+  if (els.readerModeHint) {
+    els.readerModeHint.textContent = READER_MODE_HINTS[mode] || READER_MODE_HINTS.explain;
+  }
+  const asking = mode === "ask";
+  if (els.readerQuestionWrap) {
+    els.readerQuestionWrap.classList.toggle("hidden", !(asking && state.reader.extraction));
+  }
+}
+
+function applyReaderZoom() {
+  const zoom = Math.max(50, Math.min(300, Number(state.reader.zoom) || 100));
+  state.reader.zoom = zoom;
+  if (els.readerZoomLevel) els.readerZoomLevel.textContent = `${zoom}%`;
+  if (els.readerImage) {
+    els.readerImage.style.width = `${zoom}%`;
+    els.readerImage.style.maxWidth = zoom <= 100 ? "100%" : "none";
+  }
 }
 
 function updateReaderControls() {
@@ -1012,15 +1400,25 @@ function updateReaderControls() {
   els.readerSave.disabled = busy || !ex;
   els.readerSend.disabled = busy || !ex || !els.readerMarkdown.value.trim();
   els.readerMode.disabled = busy || !ex;
-  els.readerQuestion.disabled = busy || !ex;
+  const asking = els.readerMode && els.readerMode.value === "ask";
+  els.readerQuestion.disabled = busy || !ex || !asking;
+  if (els.readerZoomOut) {
+    els.readerZoomOut.disabled = busy || !ex || state.reader.zoom <= 50;
+    els.readerZoomIn.disabled = busy || !ex || state.reader.zoom >= 300;
+    els.readerZoomReset.disabled = busy || !ex || state.reader.zoom === 100;
+  }
   els.readerDrop.classList.toggle("disabled", busy);
   if (!ocr.available) els.readerOcr.title = ocr.reason || "Local OCR not installed";
   else els.readerOcr.title = "Run local CPU OCR on the previewed image";
+  updateReaderModeUi();
 }
 
 function setReaderBusy(busy, message, isError = false) {
   state.reader.busy = Boolean(busy);
   if (message !== undefined) setReaderStatus(message, isError);
+  if (els.readerStatus) {
+    els.readerStatus.classList.toggle("busy", state.reader.busy && !isError);
+  }
   updateReaderControls();
 }
 
@@ -1055,19 +1453,30 @@ function renderReader() {
   const engineText = ex.ocr_engine
     ? `OCR: ${ex.ocr_engine}${ex.ocr_version ? ` ${ex.ocr_version}` : ""}`
     : "OCR not run yet";
-  els.readerMeta.textContent = `${ex.source_label || "Page"} · ${ex.status || "captured"} · ${engineText}`;
+  const dimensions = ex.width && ex.height ? `${ex.width}×${ex.height} · ` : "";
+  els.readerMeta.textContent = `${ex.source_label || "Page"} · ${ex.status || "captured"} · ${dimensions}${engineText}`;
   const warnings = Array.isArray(ex.warnings) ? ex.warnings : [];
   els.readerWarnings.replaceChildren();
   if (warnings.length) {
     els.readerWarnings.classList.remove("hidden");
     for (const warning of warnings) {
       const line = document.createElement("div");
-      line.textContent = `⚠ ${warning.message}${warning.snippet ? ` (${warning.snippet})` : ""}`;
+      line.className = "reader-warning-row";
+      const confidence =
+        typeof warning.confidence === "number"
+          ? ` (${Math.round(warning.confidence * 100)}%)`
+          : "";
+      const text = document.createElement("span");
+      text.textContent = `${warning.message}${confidence}${warning.snippet ? ` · ${warning.snippet}` : ""}`;
+      const mark = document.createElement("span");
+      mark.innerHTML = icon("alert", 12);
+      line.append(mark, text);
       els.readerWarnings.appendChild(line);
     }
   } else {
     els.readerWarnings.classList.add("hidden");
   }
+  applyReaderZoom();
   renderReaderPreview();
   renderReaderHistory();
   updateReaderControls();
@@ -1078,6 +1487,9 @@ function setReaderExtraction(extraction, { preserveEditor = false } = {}) {
   state.reader.extraction = extraction || null;
   if (extraction && !(preserveEditor && previousId === extraction.id)) {
     els.readerMarkdown.value = extraction.markdown || "";
+  }
+  if (!extraction || previousId !== extraction.id) {
+    state.reader.zoom = 100;
   }
   renderReader();
 }
@@ -1334,6 +1746,7 @@ async function sendReaderToChat() {
     mode === "ask"
       ? `${markdown}\n\n---\n\nUser question about this page:\n${question}`
       : markdown;
+  clearTransientTurnState();
   const userMessage = {
     key: nextKey(),
     id: null,
@@ -1395,8 +1808,26 @@ function bindEvents() {
   els.btnNewChat.addEventListener("click", () => {
     newConversation();
   });
+  els.conversationSearch.addEventListener("input", scheduleConversationSearch);
+  els.conversationSearch.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      els.conversationSearch.value = "";
+      scheduleConversationSearch();
+      els.conversationSearch.blur();
+    }
+  });
   els.btnSettings.addEventListener("click", openSettings);
   els.btnSettingsTop.addEventListener("click", openSettings);
+  els.connectionStatus.addEventListener("click", openSettings);
+  els.settingsTestConnection.addEventListener("click", () => {
+    testProviderConnection();
+  });
+  els.settingsRefreshModels.addEventListener("click", () => {
+    discoverModels(els.settingsModelStatus);
+  });
+  els.modelRefresh.addEventListener("click", () => {
+    discoverModels(els.modelDiscoveryStatus);
+  });
   els.btnPin.addEventListener("click", () => {
     toggleAlwaysOnTop();
   });
@@ -1473,6 +1904,26 @@ function bindEvents() {
   els.readerSend.addEventListener("click", () => {
     sendReaderToChat();
   });
+  els.readerZoomOut.addEventListener("click", () => {
+    state.reader.zoom -= 25;
+    applyReaderZoom();
+    updateReaderControls();
+  });
+  els.readerZoomIn.addEventListener("click", () => {
+    state.reader.zoom += 25;
+    applyReaderZoom();
+    updateReaderControls();
+  });
+  els.readerZoomReset.addEventListener("click", () => {
+    state.reader.zoom = 100;
+    applyReaderZoom();
+    updateReaderControls();
+  });
+  els.readerImage.addEventListener("dblclick", () => {
+    state.reader.zoom = state.reader.zoom === 100 ? 150 : 100;
+    applyReaderZoom();
+    updateReaderControls();
+  });
   els.readerMarkdown.addEventListener("input", () => {
     if (state.reader.extraction) {
       state.reader.extraction.markdown = els.readerMarkdown.value;
@@ -1481,14 +1932,13 @@ function bindEvents() {
     updateReaderControls();
   });
   els.readerMode.addEventListener("change", () => {
+    updateReaderControls();
     if (els.readerMode.value === "ask") {
-      els.readerQuestion.placeholder = "Type your question about this page";
       els.readerQuestion.focus();
-    } else {
-      els.readerQuestion.placeholder = "Question about the page (Ask mode)";
     }
   });
   els.readerPreview.addEventListener("click", (event) => {
+    if (handleCopyAction(event)) return;
     const link = event.target.closest("a[data-external-link]");
     if (!link) return;
     event.preventDefault();
@@ -1496,6 +1946,19 @@ function bindEvents() {
     apiCall("open_external", href).catch((error) => {
       showToast(error.message || "Could not open link.", true);
     });
+  });
+  els.emptyState.addEventListener("click", (event) => {
+    const readerAction = event.target.closest('[data-action="open-reader"]');
+    if (readerAction) {
+      openReader();
+      return;
+    }
+    const prompt = event.target.closest("[data-prompt]");
+    if (prompt) {
+      els.input.value = prompt.dataset.prompt || "";
+      autoResizeInput();
+      sendCurrentMessage();
+    }
   });
   els.btnThink.addEventListener("click", () => {
     if (!state.capabilities.supports_reasoning) return;
@@ -1551,6 +2014,7 @@ function bindEvents() {
   });
 
   els.messageList.addEventListener("click", (event) => {
+    if (handleCopyAction(event)) return;
     const link = event.target.closest("a[data-external-link]");
     if (!link) return;
     event.preventDefault();
@@ -1602,6 +2066,18 @@ function bindEvents() {
     } else if ((event.ctrlKey || event.metaKey) && event.key === ",") {
       event.preventDefault();
       openSettings();
+    } else if (
+      (event.ctrlKey || event.metaKey) &&
+      event.shiftKey &&
+      event.key.toLowerCase() === "r"
+    ) {
+      event.preventDefault();
+      openReader();
+    } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+      event.preventDefault();
+      if (activeModal()) closeAllModals();
+      els.conversationSearch.focus();
+      els.conversationSearch.select();
     }
   });
 }

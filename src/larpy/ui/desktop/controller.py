@@ -49,6 +49,7 @@ class RuntimeInfo:
     hotkey: str
     system_prompt_enabled: bool
     app_version: str = __version__
+    credentials_configured: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -60,6 +61,7 @@ class RuntimeInfo:
             "hotkey": self.hotkey,
             "system_prompt_enabled": self.system_prompt_enabled,
             "app_version": self.app_version,
+            "credentials_configured": self.credentials_configured,
         }
 
 
@@ -354,6 +356,38 @@ class DesktopRuntime:
         service = self._require_service()
         selected = service.set_model(model)
         return {"model": selected, "capabilities": self._capabilities_dict(service)}
+
+    def search_conversations(self, query: Any) -> dict[str, Any]:
+        if not isinstance(query, str):
+            raise InvalidInputError("Search query must be text.")
+        if len(query) > 200:
+            raise InvalidInputError("Search query is too long.")
+        return self._call(self._search_conversations(query.strip()))
+
+    async def _search_conversations(self, query: str) -> dict[str, Any]:
+        service = self._require_service()
+        summaries = service.search_history(query, limit=100)
+        return {
+            "conversations": [
+                ConversationView.from_summary(summary).to_dict() for summary in summaries
+            ]
+        }
+
+    def test_connection(self) -> dict[str, Any]:
+        """Run a real minimal provider completion against the active model."""
+        return self._call(self._test_connection(), timeout=90.0)
+
+    async def _test_connection(self) -> dict[str, Any]:
+        result = await self._require_service().test_connection()
+        return result.to_dict()
+
+    def list_models(self) -> dict[str, Any]:
+        return self._call(self._list_models(), timeout=60.0)
+
+    async def _list_models(self) -> dict[str, Any]:
+        service = self._require_service()
+        models = await service.list_models()
+        return {"models": models, "model": service.model}
 
     def start_turn(self, text: Any) -> dict[str, Any]:
         if not isinstance(text, str):

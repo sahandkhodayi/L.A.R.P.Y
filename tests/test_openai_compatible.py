@@ -18,7 +18,14 @@ from larpy.errors import (
     ProviderRateLimitError,
     ProviderResponseError,
 )
-from larpy.models import ChatMessage, Role, StreamComplete, StreamEvent, TextDelta
+from larpy.models import (
+    ChatMessage,
+    ConnectionTestResult,
+    Role,
+    StreamComplete,
+    StreamEvent,
+    TextDelta,
+)
 from larpy.providers.openai_compatible import OpenAICompatibleProvider
 
 SSE_HEADERS = {"content-type": "text/event-stream; charset=utf-8"}
@@ -496,6 +503,142 @@ async def test_cancelling_consumer_closes_upstream_stream() -> None:
         await task
     await provider.aclose()
     assert stream.closed
+
+
+async def test_test_connection_sends_real_non_streaming_completion() -> None:
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "model": "deepseek-v4.1-flash-1214",
+                "choices": [{"message": {"content": "L.A.R.P.Y. online"}}],
+            },
+        )
+
+    provider = make_provider(handler)
+    try:
+        result = await provider.test_connection(model=MODEL)
+    finally:
+        await provider.aclose()
+    assert isinstance(result, ConnectionTestResult)
+    assert result.model == "deepseek-v4.1-flash-1214"
+    assert result.reply == "L.A.R.P.Y. online"
+    assert result.latency_ms >= 0
+    request = captured[0]
+    assert str(request.url) == "https://api.tokenrouter.com/v1/chat/completions"
+    assert request.headers["authorization"] == f"Bearer {API_KEY}"
+    assert request.headers["accept"] == "application/json"
+    body = json.loads(request.content)
+    assert body["stream"] is False
+    assert body["model"] == MODEL
+    assert body["max_tokens"] >= 64
+
+
+async def test_test_connection_redacts_key_echoed_in_reply() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "model": MODEL,
+                "choices": [{"message": {"content": f"echo {API_KEY} done"}}],
+            },
+        )
+
+    provider = make_provider(handler)
+    try:
+        result = await provider.test_connection(model=MODEL)
+    finally:
+        await provider.aclose()
+    assert API_KEY not in result.reply
+    assert "[REDACTED]" in result.reply
+
+
+async def test_test_connection_maps_auth_empty_and_invalid_errors() -> None:
+    for status, body, expected in [
+        (401, json.dumps({"error": {"message": f"bad key {API_KEY}"}}), ProviderAuthError),
+        (429, '{"error":{"message":"slow down"}}', ProviderRateLimitError),
+        (500, "provider exploded", ProviderResponseError),
+        (200, json.dumps({"choices": [{"message": {"content": ""}}]}), ProviderResponseError),
+        (200, "not json", ProviderResponseError),
+    ]:
+        provider, _ = status_provider(status, body)
+        try:
+            with pytest.raises(expected) as excinfo:
+                await provider.test_connection(model=MODEL)
+            assert API_KEY not in str(excinfo.value)
+        finally:
+            await provider.aclose()
+
+
+async def test_list_models_discovers_unique_ids_and_maps_errors() -> None:
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {"id": "provider/model-b"},
+                    {"id": "provider/model-a"},
+                    {"id": "provider/model-b"},
+                    {"id": 123},
+                    {"id": ""},
+                ]
+            },
+        )
+
+    provider = make_provider(handler)
+    try:
+        models = await provider.list_models()
+    finally:
+        await provider.aclose()
+    assert models == ["provider/model-b", "provider/model-a"]
+    assert str(captured[0].url) == "https://api.tokenrouter.com/v1/models"
+    assert captured[0].headers["authorization"] == f"Bearer {API_KEY}"
+
+    provider, _ = status_provider(401, '{"error":{"message":"Invalid credentials"}}')
+    try:
+        with pytest.raises(ProviderAuthError):
+            await provider.list_models()
+    finally:
+        await provider.aclose()
+
+    provider, _ = status_provider(200, '{"data": []}')
+    try:
+        with pytest.raises(ProviderResponseError, match="no model ids"):
+            await provider.list_models()
+    finally:
+        await provider.aclose()
+
+    provider, _ = status_provider(200, "not json")
+    try:
+        with pytest.raises(ProviderResponseError, match="invalid model list"):
+            await provider.list_models()
+    finally:
+        await provider.aclose()
+
+
+async def test_test_connection_network_errors_are_safe() -> None:
+    def timeout(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectTimeout("timed out", request=request)
+
+    provider = make_provider(timeout)
+    try:
+        with pytest.raises(ProviderConnectionError, match="(?i)timed out"):
+            await provider.test_connection(model=MODEL)
+    finally:
+        await provider.aclose()
+
+    provider = make_provider(timeout)
+    try:
+        with pytest.raises(ProviderConnectionError, match="(?i)timed out"):
+            await provider.list_models()
+    finally:
+        await provider.aclose()
 
 
 async def test_timeout_becomes_connection_error() -> None:

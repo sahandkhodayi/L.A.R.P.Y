@@ -62,6 +62,9 @@ def test_bridge_exposes_only_intended_public_methods() -> None:
         "load_conversation",
         "rename_conversation",
         "delete_conversation",
+        "search_conversations",
+        "test_connection",
+        "list_models",
         "set_model",
         "send_message",
         "cancel_generation",
@@ -112,6 +115,13 @@ def test_bridge_bootstrap_preferences_and_events(tmp_path: Path) -> None:
         assert "window.LarpyDesktop" in window.scripts[0]
         assert '"type":"text_delta"' in window.scripts[0]
         assert "héllo" in window.scripts[0]
+
+        bridge._push_event({"type": "text_delta", "text": "a\u2028b\u2029c"})
+        assert len(window.scripts) == 2
+        assert "\u2028" not in window.scripts[1]
+        assert "\u2029" not in window.scripts[1]
+        assert "\\u2028" in window.scripts[1]
+        assert "\\u2029" in window.scripts[1]
 
         failing = FailingWindow()
         bridge._attach_window(failing)
@@ -451,6 +461,7 @@ def test_desktop_assets_are_local_and_referenced_files_exist() -> None:
         "styles.css",
         "app.js",
         "markdown.js",
+        "icons.js",
         "vendor/markdown-it/markdown-it.min.js",
         "vendor/markdown-it/LICENSE",
         "vendor/highlight/highlight.min.js",
@@ -499,6 +510,9 @@ def test_desktop_assets_are_local_and_referenced_files_exist() -> None:
         "load_conversation",
         "rename_conversation",
         "delete_conversation",
+        "search_conversations",
+        "test_connection",
+        "list_models",
         "set_model",
         "send_message",
         "cancel_generation",

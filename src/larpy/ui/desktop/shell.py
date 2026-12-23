@@ -47,6 +47,7 @@ def _build_runtime(settings: Settings) -> DesktopRuntime:
         hotkey=settings.hotkey,
         system_prompt_enabled=bool(settings.system_prompt),
         app_version=__version__,
+        credentials_configured=bool(settings.api_key),
     )
     capture_store = CaptureStore(settings.db_path.expanduser().parent / "captures")
     capture_manager = create_capture_manager(capture_store)

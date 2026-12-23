@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
 import json
 from collections.abc import AsyncIterator, Callable
 
@@ -125,11 +126,11 @@ def test_real_connection_test_calls_provider_with_key_and_model(
         json={"model": "deepseek/deepseek-v4.1-flash-1214-free"},
     )
     assert response.status_code == 200
-    assert response.json() == {
-        "status": "ok",
-        "model": "deepseek/deepseek-v4.1-flash-1214-free",
-        "reply": "L.A.R.P.Y. online",
-    }
+    body = response.json()
+    assert body["status"] == "ok"
+    assert body["model"] == "deepseek/deepseek-v4.1-flash-1214-free"
+    assert body["reply"] == "L.A.R.P.Y. online"
+    assert isinstance(body["latency_ms"], int) and body["latency_ms"] >= 0
     assert len(captured) == 1
     request = captured[0]
     assert request.url.path == "/v1/chat/completions"
@@ -138,6 +139,27 @@ def test_real_connection_test_calls_provider_with_key_and_model(
     assert body["stream"] is False
     assert body["model"] == "deepseek/deepseek-v4.1-flash-1214-free"
     assert body["max_tokens"] >= 64
+
+
+def test_real_connection_test_redacts_key_echoed_in_reply(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    install_transport(
+        monkeypatch,
+        lambda request: httpx.Response(
+            200,
+            json={
+                "model": "deepseek/deepseek-v4.1-flash-1214-free",
+                "choices": [{"message": {"content": f"echo {API_KEY} done"}}],
+            },
+        ),
+    )
+    client = TestClient(app)
+    response = client.post("/api/test", headers={"X-API-Key": API_KEY}, json={})
+    assert response.status_code == 200
+    body = response.json()
+    assert API_KEY not in body["reply"]
+    assert "[REDACTED]" in body["reply"]
 
 
 def test_connection_test_errors_are_useful_and_redact_key(
@@ -296,3 +318,266 @@ async def test_chat_proxy_closes_upstream_when_client_disconnects(
             break
     await asyncio.sleep(0.05)
     assert stream.closed
+
+
+def test_health_provider_label_reflects_configured_base_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = TestClient(app)
+    monkeypatch.setattr(api_main, "PROVIDER_BASE_URL", "https://api.tokenrouter.com/v1")
+    assert client.get("/api/health").json()["provider"] == "TokenRouter"
+    monkeypatch.setattr(api_main, "PROVIDER_BASE_URL", "https://api.tokenrouter.io/v1")
+    assert client.get("/api/health").json()["provider"] == "TokenRouter"
+    monkeypatch.setattr(api_main, "PROVIDER_BASE_URL", "https://gateway.example/v1")
+    assert client.get("/api/health").json()["provider"] == "OpenAI-compatible"
+
+
+def test_models_proxy_passes_key_and_forwards_rate_limit_headers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return httpx.Response(200, json={"data": [{"id": "model-a"}, {"id": "model-b"}]})
+
+    captured = install_transport(monkeypatch, handler)
+    client = TestClient(app)
+    success = client.get("/api/models", headers={"X-API-Key": API_KEY})
+    assert success.status_code == 200
+    assert success.json()["data"] == [{"id": "model-a"}, {"id": "model-b"}]
+    assert captured[0].url.path == "/v1/models"
+    assert captured[0].headers["authorization"] == f"Bearer {API_KEY}"
+
+    install_transport(
+        monkeypatch,
+        lambda request: httpx.Response(
+            429,
+            headers={"retry-after": "7"},
+            json={"error": {"message": f"slow down {API_KEY}"}},
+        ),
+    )
+    limited = client.get("/api/models", headers={"X-API-Key": API_KEY})
+    assert limited.status_code == 429
+    assert limited.headers["retry-after"] == "7"
+    detail = limited.json()["detail"]
+    assert "slow down" in detail
+    assert API_KEY not in detail
+    assert "[REDACTED]" in detail
+
+
+def test_provider_redirects_and_retry_after_are_handled_without_leaking(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = TestClient(app)
+    install_transport(
+        monkeypatch,
+        lambda request: httpx.Response(302, headers={"location": "https://elsewhere.example/v1"}),
+    )
+    for path, payload in (
+        ("/api/models", None),
+        ("/api/test", {}),
+        ("/api/chat/completions", {"messages": [{"role": "user", "content": "Hi"}]}),
+    ):
+        if payload is None:
+            response = client.get(path, headers={"X-API-Key": API_KEY})
+        else:
+            response = client.post(path, headers={"X-API-Key": API_KEY}, json=payload)
+        assert response.status_code == 502
+        assert "redirect" in response.json()["detail"]
+
+    install_transport(
+        monkeypatch,
+        lambda request: httpx.Response(
+            429,
+            headers={"retry-after": "12"},
+            json={"error": {"message": f"rate limited {API_KEY}"}},
+        ),
+    )
+    tested = client.post("/api/test", headers={"X-API-Key": API_KEY}, json={})
+    assert tested.status_code == 429
+    assert tested.headers["retry-after"] == "12"
+    assert API_KEY not in tested.json()["detail"]
+
+    streamed = client.post(
+        "/api/chat/completions",
+        headers={"X-API-Key": API_KEY},
+        json={"messages": [{"role": "user", "content": "Hi"}]},
+    )
+    assert streamed.status_code == 429
+    assert streamed.headers["retry-after"] == "12"
+    assert API_KEY not in streamed.json()["detail"]
+
+
+def test_request_validation_and_size_limits(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = TestClient(app)
+    bad_model = client.post(
+        "/api/test", headers={"X-API-Key": API_KEY}, json={"model": "bad model"}
+    )
+    assert bad_model.status_code == 422
+
+    bad_chat_model = client.post(
+        "/api/chat/completions",
+        headers={"X-API-Key": API_KEY},
+        json={"model": "bad\nmodel", "messages": [{"role": "user", "content": "Hi"}]},
+    )
+    assert bad_chat_model.status_code == 422
+
+    long_message = client.post(
+        "/api/chat/completions",
+        headers={"X-API-Key": API_KEY},
+        json={"messages": [{"role": "user", "content": "x" * (api_main.MAX_MESSAGE_CHARS + 1)}]},
+    )
+    assert long_message.status_code == 422
+
+    too_many_parts = client.post(
+        "/api/chat/completions",
+        headers={"X-API-Key": API_KEY},
+        json={"messages": [{"role": "user", "content": [{"type": "text", "text": "x"}] * 33}]},
+    )
+    assert too_many_parts.status_code == 422
+
+    total_too_large = client.post(
+        "/api/chat/completions",
+        headers={"X-API-Key": API_KEY},
+        json={
+            "messages": [
+                {"role": "user", "content": "x" * 70_000},
+                {"role": "assistant", "content": "y" * 70_000},
+                {"role": "user", "content": "z" * 70_000},
+            ]
+        },
+    )
+    assert total_too_large.status_code == 422
+
+    oversized = client.post(
+        "/api/chat/completions",
+        headers={
+            "X-API-Key": API_KEY,
+            "Content-Type": "application/json",
+            "Origin": "https://larpsociety.ir",
+        },
+        content=b"{" + b" " * (api_main.MAX_REQUEST_BYTES + 1) + b"}",
+    )
+    assert oversized.status_code == 413
+    assert oversized.headers["access-control-allow-origin"] == "https://larpsociety.ir"
+
+
+def test_request_size_limit_applies_without_content_length() -> None:
+    client = TestClient(app)
+
+    def chunks() -> AsyncIterator[bytes]:
+        yield b"{" + b" " * (api_main.MAX_REQUEST_BYTES // 2)
+        yield b" " * (api_main.MAX_REQUEST_BYTES // 2 + 2) + b"}"
+
+    response = client.post(
+        "/api/chat/completions",
+        headers={"X-API-Key": API_KEY, "Content-Type": "application/json"},
+        content=chunks(),
+    )
+    assert response.status_code == 413
+
+
+def test_chat_proxy_decodes_compressed_upstream_stream(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events = (
+        b'data: {"choices":[{"delta":{"content":"Hel"}}]}\n\n'
+        b'data: {"choices":[{"delta":{"content":"lo"}}]}\n\n'
+        b"data: [DONE]\n\n"
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream", "content-encoding": "gzip"},
+            stream=AsyncBytes([gzip.compress(events)]),
+        )
+
+    captured = install_transport(monkeypatch, handler)
+    client = TestClient(app)
+    response = client.post(
+        "/api/chat/completions",
+        headers={"X-API-Key": API_KEY},
+        json={"messages": [{"role": "user", "content": "Hi"}]},
+    )
+    assert response.status_code == 200
+    assert response.content == events
+    assert captured[0].headers["accept-encoding"] == "identity"
+
+
+def test_chat_proxy_reports_upstream_stream_interruption(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stream = AsyncBytes(
+        [b'data: {"choices":[{"delta":{"content":"Hel"}}]}\n\n'],
+        fail_after=httpx.ReadError("connection reset"),
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            stream=stream,
+        )
+
+    install_transport(monkeypatch, handler)
+    client = TestClient(app)
+    response = client.post(
+        "/api/chat/completions",
+        headers={"X-API-Key": API_KEY},
+        json={"messages": [{"role": "user", "content": "Hi"}]},
+    )
+    assert response.status_code == 200
+    assert b"Hel" in response.content
+    assert b"Provider stream interrupted." in response.content
+    assert stream.closed
+
+
+def test_chat_request_size_limits_reject_oversized_payloads() -> None:
+    client = TestClient(app)
+    huge_message = client.post(
+        "/api/chat/completions",
+        headers={"X-API-Key": API_KEY},
+        json={"messages": [{"role": "user", "content": "x" * 100_001}]},
+    )
+    assert huge_message.status_code == 422
+    too_many = client.post(
+        "/api/chat/completions",
+        headers={"X-API-Key": API_KEY},
+        json={"messages": [{"role": "user", "content": "x"}] * 101},
+    )
+    assert too_many.status_code == 422
+    total = client.post(
+        "/api/chat/completions",
+        headers={"X-API-Key": API_KEY},
+        json={
+            "messages": [
+                {"role": "user", "content": "x" * 90_000},
+                {"role": "user", "content": "y" * 90_000},
+                {"role": "user", "content": "z" * 30_000},
+            ]
+        },
+    )
+    assert total.status_code == 422
+
+
+def test_rate_limit_retry_after_header_is_forwarded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    install_transport(
+        monkeypatch,
+        lambda request: httpx.Response(
+            429,
+            headers={"retry-after": "7"},
+            json={"error": {"message": f"slow down {API_KEY}"}},
+        ),
+    )
+    client = TestClient(app)
+    response = client.post(
+        "/api/test",
+        headers={"X-API-Key": API_KEY},
+        json={},
+    )
+    assert response.status_code == 429
+    assert response.headers["retry-after"] == "7"
+    assert API_KEY not in response.json()["detail"]

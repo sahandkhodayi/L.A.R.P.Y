@@ -15,6 +15,7 @@ from larpy.extraction.models import ExtractionWarning
 from larpy.extraction.preview import mode_from_source_kind, wrap_extraction_for_provider
 from larpy.models import (
     ChatMessage,
+    ConnectionTestResult,
     Conversation,
     ConversationSummary,
     MessageSource,
@@ -23,7 +24,7 @@ from larpy.models import (
     StreamComplete,
     TextDelta,
 )
-from larpy.providers.base import ChatProvider, ProviderCapabilities
+from larpy.providers.base import ChatProvider, ConnectionDiagnosticsProvider, ProviderCapabilities
 from larpy.storage.base import ConversationStore
 
 _TITLE_MAX_LENGTH = 60
@@ -230,6 +231,22 @@ class ConversationService:
             self._records.append(stored_reply)
         finally:
             self._streaming = False
+
+    async def test_connection(self) -> ConnectionTestResult:
+        """Run the provider's real minimal completion diagnostics for the active model."""
+        provider = self._provider
+        if not isinstance(provider, ConnectionDiagnosticsProvider):
+            raise ProviderResponseError(
+                "The configured provider does not support connection diagnostics."
+            )
+        return await provider.test_connection(model=self._model)
+
+    async def list_models(self) -> list[str]:
+        """Discover provider models when supported by the configured adapter."""
+        provider = self._provider
+        if not isinstance(provider, ConnectionDiagnosticsProvider):
+            raise ProviderResponseError("The configured provider does not support model discovery.")
+        return await provider.list_models()
 
     async def aclose(self) -> None:
         """Release provider resources (for example, open HTTP connections)."""

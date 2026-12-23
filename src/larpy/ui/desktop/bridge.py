@@ -42,7 +42,11 @@ class DesktopBridge:
         window = self._window
         if window is None:
             return
-        payload = json.dumps(event, ensure_ascii=False, separators=(",", ":"))
+        payload = (
+            json.dumps(event, ensure_ascii=False, separators=(",", ":"))
+            .replace("\u2028", "\\u2028")
+            .replace("\u2029", "\\u2029")
+        )
         script = (
             "window.LarpyDesktop && window.LarpyDesktop.onEvent ? "
             f"window.LarpyDesktop.onEvent({payload}) : undefined"
@@ -86,6 +90,15 @@ class DesktopBridge:
 
     def delete_conversation(self, conversation_id: Any) -> dict[str, Any]:
         return self._runtime.delete_conversation(conversation_id)
+
+    def search_conversations(self, query: Any) -> dict[str, Any]:
+        return self._runtime.search_conversations(query)
+
+    def test_connection(self) -> dict[str, Any]:
+        return self._runtime.test_connection()
+
+    def list_models(self) -> dict[str, Any]:
+        return self._runtime.list_models()
 
     def set_model(self, model: Any) -> dict[str, Any]:
         return self._runtime.set_model(model)

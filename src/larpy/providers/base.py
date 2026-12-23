@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
-from larpy.models import ChatMessage, StreamEvent
+from larpy.models import ChatMessage, ConnectionTestResult, StreamEvent
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,3 +45,16 @@ class ChatProvider(Protocol):
         ...
 
     async def aclose(self) -> None: ...
+
+
+@runtime_checkable
+class ConnectionDiagnosticsProvider(Protocol):
+    """Optional provider capabilities used by settings diagnostics."""
+
+    async def test_connection(self, *, model: str) -> ConnectionTestResult:
+        """Make a real minimal completion to verify key, route, and model."""
+        ...
+
+    async def list_models(self) -> list[str]:
+        """Return discovered model ids when the provider exposes a models endpoint."""
+        ...

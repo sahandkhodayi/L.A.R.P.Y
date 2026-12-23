@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import time
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -26,7 +27,7 @@ from larpy.errors import (
     ProviderRateLimitError,
     ProviderResponseError,
 )
-from larpy.models import ChatMessage, StreamComplete, StreamEvent, TextDelta
+from larpy.models import ChatMessage, ConnectionTestResult, StreamComplete, StreamEvent, TextDelta
 from larpy.providers.base import ProviderCapabilities
 
 _MAX_DETAIL_LENGTH = 300
@@ -218,6 +219,93 @@ class OpenAICompatibleProvider:
                 "The provider stream ended before the response was complete."
             )
         yield StreamComplete(finish_reason=finish_reason)
+
+    async def test_connection(self, *, model: str) -> ConnectionTestResult:
+        """Verify key, base URL, and model with one tiny non-streaming completion."""
+        url = f"{self._base_url}/chat/completions"
+        payload = {
+            "model": model,
+            "messages": [{"role": "user", "content": "Reply with exactly: L.A.R.P.Y. online"}],
+            "max_tokens": 128,
+            "stream": False,
+        }
+        started = time.perf_counter()
+        try:
+            response = await self._client.post(
+                url, json=payload, headers={"Accept": "application/json"}
+            )
+        except httpx.TimeoutException as exc:
+            raise ProviderConnectionError(
+                "Connection test timed out while waiting for the provider. Please try again."
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise ProviderConnectionError(
+                "Network error during the connection test. Check your connection and base URL."
+            ) from exc
+        if not 200 <= response.status_code < 300:
+            raise self._error_for_status(response, response.content)
+        latency_ms = int((time.perf_counter() - started) * 1000)
+        payload_json = _try_parse_json(response.text)
+        if not isinstance(payload_json, dict):
+            raise ProviderResponseError("Provider returned invalid JSON for the connection test.")
+        if payload_json.get("error"):
+            detail = _error_message_from_payload(payload_json)
+            message = self._sanitize_detail(detail) if detail else "unknown error"
+            raise ProviderResponseError(f"Provider reported an error: {message}")
+        choices = payload_json.get("choices")
+        first = choices[0] if isinstance(choices, list) and choices else None
+        message_obj = first.get("message") if isinstance(first, dict) else None
+        content = message_obj.get("content") if isinstance(message_obj, dict) else None
+        if not isinstance(content, str) or not content.strip():
+            raise ProviderResponseError(
+                "Provider returned an empty test response. The model may be unavailable or "
+                "may require a higher output token limit."
+            )
+        resolved_model = payload_json.get("model")
+        model_id = (
+            str(resolved_model) if isinstance(resolved_model, str) and resolved_model else model
+        )
+        return ConnectionTestResult(
+            model=model_id,
+            reply=self._sanitize_detail(content.strip())[:160],
+            latency_ms=latency_ms,
+        )
+
+    async def list_models(self) -> list[str]:
+        """Discover available model ids from the provider's ``/models`` endpoint."""
+        url = f"{self._base_url}/models"
+        try:
+            response = await self._client.get(url, headers={"Accept": "application/json"})
+        except httpx.TimeoutException as exc:
+            raise ProviderConnectionError(
+                "Connection timed out while loading models from the provider."
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise ProviderConnectionError(
+                "Network error while loading models from the provider."
+            ) from exc
+        if not 200 <= response.status_code < 300:
+            raise self._error_for_status(response, response.content)
+        payload = _try_parse_json(response.text)
+        if not isinstance(payload, dict):
+            raise ProviderResponseError("Provider returned an invalid model list.")
+        entries = payload.get("data")
+        if not isinstance(entries, list):
+            raise ProviderResponseError("Provider model list is missing the 'data' array.")
+        model_ids: list[str] = []
+        seen: set[str] = set()
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            model_id = entry.get("id")
+            if isinstance(model_id, str) and model_id and model_id not in seen:
+                seen.add(model_id)
+                model_ids.append(model_id)
+            if len(model_ids) >= 300:
+                break
+        if not model_ids:
+            raise ProviderResponseError("Provider returned no model ids.")
+        return model_ids
 
     def _stream_error_detail(self, probe_lines: list[str]) -> str | None:
         text = "\n".join(probe_lines).strip()

@@ -51,7 +51,11 @@ Do not confuse TokenRouter with the official DeepSeek API. The gateway's base UR
 ## Implementation status
 
 - Desktop (`larpy`) and terminal (`larpy --tui`) chat use the OpenAI-compatible
-  streaming adapter, cancellation, and SQLite persistence.
+  streaming adapter, cancellation, and SQLite persistence. Desktop adds
+  conversation search, model discovery (`/models`), and a real connection test
+  (tiny non-streaming completion) with distinct error categories. Failed or
+  cancelled partial replies remain visible as `partial · not saved` and are
+  never persisted.
 - Reader workflow: explicit user capture/import → local image preview →
   optional local CPU Pix2Text OCR → formatted Markdown/LaTeX with confidence
   warnings → editable preview with bundled KaTeX → explicit Send to model in
@@ -59,13 +63,33 @@ Do not confuse TokenRouter with the official DeepSeek API. The gateway's base UR
   becomes conversation context for follow-ups; pages, blocks, warnings, image
   path, and conversation links persist locally in SQLite. OCR content is framed
   as untrusted data and the text-only model never receives images by default.
-- Web: `index.html` talks to the FastAPI proxy in `api/main.py`; provider key is
-  sent only in `X-API-Key`; streaming SSE and CORS preflight are handled; the
-  connection test performs a real completion. Render deployment and custom
-  domain configuration still require account-side redeploy after code changes.
 - OCR dependency is optional (`pip install -e ".[ocr]"`); without it, Reader
   capture/preview/manual editing/saving/chat still work and OCR reports a clear
-  unavailable message.
+  unavailable message. The Pix2Text adapter was verified against the Pix2Text
+  1.1.7 source API (`from_config`, `recognize(..., file_type="text_formula",
+  return_text=False)`), but runtime OCR was not executed because `pix2text` /
+  `torch` are not installed in this environment. Pix2Text may download weights
+  on first initialization unless cached; this module uploads no image.
+- Web: `index.html` talks to the FastAPI proxy in `api/main.py`; provider key is
+  sent only in `X-API-Key`, stored only in `sessionStorage` in the browser, and
+  never logged/returned. Streaming SSE and CORS preflight are handled; the
+  connection test performs a real completion and saves verified settings;
+  model discovery never shows a verified-connected state. Partial replies are
+  visible but not saved. The web Reader modal is informational (desktop-only
+  local capture/OCR). API redirects map to 502, `Retry-After` on 429 is
+  forwarded, request size is capped (413), and compressed upstream SSE is
+  decoded.
+- Verification (2026-12-23, local `.env`, key not printed): direct TokenRouter
+  `test_connection` succeeded (`L.A.R.P.Y. online`, ~6.4 s elapsed), model
+  listing returned 187 models including
+  `deepseek/deepseek-v4.1-flash-1214-free`, and a streaming completion finished
+  with `stop`. GitHub Pages `https://larpsociety.ir` returned HTTP 200. The
+  deployed Render API `https://larpy-api.onrender.com/api/health` timed out
+  from this environment, so production needs an account-side redeploy and
+  verification.
+- CI: `.github/workflows/ci.yml` runs `ruff check`, `ruff format --check`,
+  `mypy`, and `pytest` on Python 3.12 with mocked HTTP transports (no API key
+  or paid calls).
 
 ## Development philosophy
 

@@ -2,7 +2,9 @@
 
 Pix2Text is an optional dependency (``pip install -e ".[ocr]"``). It is imported
 lazily so the rest of L.A.R.P.Y. works without installing CPU inference packages.
-All OCR runs locally; nothing in this module performs network I/O.
+Recognition runs locally; no captured image is uploaded by this module. Pix2Text
+itself may download model weights on first initialization unless they are already
+cached locally (which requires network access but does not upload the image).
 """
 
 from __future__ import annotations

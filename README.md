@@ -42,6 +42,18 @@ python -m pip install -e ".[dev]"
 
 Omit `[dev]` if you only want to run the app.
 
+### Hosted API (local development)
+
+The web client's FastAPI proxy can also be run locally:
+
+```bash
+python -m pip install -r requirements-api.txt
+uvicorn api.main:app --port 8000
+```
+
+The API tests use mocked provider transports and do not require a key or network
+access.
+
 ## Configure
 
 Copy `.env.example` to `.env` in the directory where you start L.A.R.P.Y. and
@@ -86,15 +98,23 @@ larpy --tui      # terminal interface (Textual)
 `larpy` launches a compact ~700×520 resizable dark terminal-inspired window on
 Windows using the native pywebview/WebView2 shell:
 
-- Conversation sidebar with new chat, switch, rename, and delete.
+- Conversation sidebar with new chat, switch, rename, delete, and title/message
+  search.
 - Markdown rendering with locally bundled syntax highlighting and KaTeX math
-  rendering (no CDN or network assets).
+  rendering (no CDN or network assets), safe link handling, and copy buttons.
 - Streaming responses with immediate thinking indicator and Stop button.
 - Multiline composer: `Enter` sends, `Shift+Enter` inserts a newline, `Esc`
   cancels generation while streaming.
-- Model selector (session-only), Think toggle (disabled unless the active
-  provider/model advertises reasoning support), settings panel with themes,
-  always-on-top toggle, local storage info, and privacy note.
+- Model selector (session-only) with provider `/models` discovery, Think toggle
+  (disabled unless the active provider/model advertises reasoning support),
+  settings panel with themes, always-on-top toggle, local storage info, and
+  privacy note. The key itself is never shown in the UI and stays in `.env`.
+- Connection diagnostics in Settings: **Test connection** sends a tiny real
+  completion to the active provider/model and distinguishes backend errors,
+  authentication failures, unavailable/invalid models, rate limits, timeouts,
+  and successful replies. Health checks alone never show a connected state.
+- Partial replies from failed or cancelled streams stay visible marked
+  `partial · not saved` and are never written to SQLite.
 - Global show/hide hotkey (`LARPY_HOTKEY`, default `Ctrl+Shift+Space`), native
   window controls (minimize, maximize, close, resize), and remembered window
   geometry/theme in `desktop.json` alongside the database (default
@@ -109,7 +129,9 @@ Windows using the native pywebview/WebView2 shell:
   - Local CPU OCR with Pix2Text (optional extra) preserves text + LaTeX for
     inline/display formulas, headings/lists, reading order, block confidence,
     and low-confidence warnings. Install with `pip install -e ".[ocr]"`; no GPU
-    or local LLM is required.
+    or local LLM is required. Recognition does not upload captured images;
+    Pix2Text itself may download model weights on first initialization unless
+    they are already cached locally.
   - Editable extracted Markdown/LaTeX with live local KaTeX preview using the
     existing bundled KaTeX assets. Warnings are visible before sending.
   - Study modes: **Explain**, **Math Tutor**, **Solve**, **Notes**, **Quiz**,
@@ -181,6 +203,8 @@ src/larpy/
   config.py              Environment parsing, validation, .env loader
   errors.py              User-facing error hierarchy (no secrets in messages)
   models.py              Provider-neutral messages, conversations, stream events
+  capture/
+    ...                  Local screen capture/import adapters + managed files
   extraction/
     models.py            Extraction blocks, warnings, records (typed)
     formatter.py         Reading-order Markdown + LaTeX formatting, warnings
@@ -188,16 +212,13 @@ src/larpy/
     preview.py           OCR prompt framing, study modes, preview payloads
   reader.py              Reader workflow service over capture + OCR + SQLite
   providers/
-    base.py              ChatProvider protocol + capability metadata
-    openai_compatible.py httpx client, SSE parsing, HTTP/network error mapping
+    base.py              ChatProvider protocol, capabilities, diagnostics protocol
+    openai_compatible.py httpx client, SSE parsing, error mapping, real test/list models
   conversation/
-    service.py           Active conversation, context assembly, streaming turn logic
+    service.py           Active conversation, context assembly, streaming, diagnostics
   storage/
     base.py              ConversationStore protocol
-    sqlite.py            SQLite schema v2, forward migrations, CRUD, WAL mode
-    capture/             Local screen capture/import adapters + managed files
-    extraction/          OCR formatting, LaTeX/Reader prompts, local OCR
-    reader.py            Reader service: capture/import -> preview -> OCR -> save
+    sqlite.py            SQLite schema v2, forward migrations, CRUD, search, WAL mode
   ui/
     app.py               Textual app, widgets, commands, streaming worker (--tui)
     commands.py          Slash-command parser (pure)
@@ -206,8 +227,9 @@ src/larpy/
     desktop/
       shell.py           pywebview window, hotkey, geometry, dark titlebar
       bridge.py          JS API bridge, event push, preferences, window actions
-      controller.py      Thread-safe backend runtime over ConversationService
+      controller.py      Thread-safe backend runtime over ConversationService + Reader
       hotkey.py          Windows RegisterHotKey wrapper
+      platform_support.py Desktop backend detection and capability reporting
       settings_store.py  Local desktop preferences (JSON, no secrets)
       assets/            Local HTML/CSS/JS + vendored markdown-it, highlight.js, KaTeX
 ```
@@ -215,11 +237,12 @@ src/larpy/
 Key design decisions:
 
 - **Provider adapter boundary.** `ConversationService` only sees
-  `ChatProvider` events (`TextDelta`, `StreamComplete`) and `ProviderError`
-  subclasses. Gateway-specific SSE parsing, error status mapping, and
-  `Retry-After` handling live in `OpenAICompatibleProvider`. `ProviderCapabilities`
-  explicitly records `supports_vision=False`; a vision-capable provider can be
-  added later without touching conversation logic. The UI never sends images.
+  `ChatProvider` events (`TextDelta`, `StreamComplete`), diagnostics results, and
+  `ProviderError` subclasses. Gateway-specific SSE parsing, error status mapping,
+  model discovery, real connection-test completions, and `Retry-After` handling
+  live in `OpenAICompatibleProvider`. `ProviderCapabilities` explicitly records
+  `supports_vision=False`; a vision-capable provider can be added later without
+  touching conversation logic. The UI never sends images.
 - **Direct `httpx` instead of an SDK.** Streaming SSE parsing is small and
   explicit, dependency weight stays low, and error mapping/redaction is under
   our control. Remote base URLs must use HTTPS; plain HTTP is accepted only for
@@ -228,10 +251,10 @@ Key design decisions:
 - **Error handling.** Network failures/timeouts raise `ProviderConnectionError`;
   HTTP 401/403 raise `ProviderAuthError`; HTTP 429 raises
   `ProviderRateLimitError` (with parsed `Retry-After`); malformed, empty,
-  incomplete, non-streaming JSON error bodies, or non-2xx responses raise
-  `ProviderResponseError`. Provider error details are truncated, single-line,
-  and redact the API key and bearer tokens. No automatic retries are performed
-  in this milestone.
+  incomplete, non-streaming JSON error bodies, unexpected redirects, or non-2xx
+  responses raise `ProviderResponseError`. Provider error details are truncated,
+  single-line, and redact the API key and bearer tokens. No automatic retries
+  are performed in this milestone.
 - **Persistence rules.** Conversations are created lazily with the first user
   message (title taken from that message, max 60 characters). The user message
   is saved before calling the provider; the assistant message is saved only
@@ -250,9 +273,6 @@ Key design decisions:
   request headers or the key.
 - **Schema migrations.** Databases at schema version 1 are migrated forward to
   version 2 at startup without losing conversations or messages.
-- **Secrets.** The API key exists only in `Settings` (excluded from `repr`),
-  the provider's HTTP client headers, and environment variables. Error messages
-  never include request headers or the key.
 
 ## Data and privacy
 
@@ -268,15 +288,18 @@ Key design decisions:
 
 ```bash
 pytest
-ruff check src tests
-ruff format --check src tests
+ruff check src tests api/main.py
+ruff format --check src tests api/main.py
 mypy
 ```
 
 Tests mock all HTTP calls with `httpx.MockTransport` and use in-memory fake
 providers for the service and UI; they require no API key or network access.
 Desktop tests cover the thread-safe runtime, bridge, preferences, hotkey
-parsing, and local asset checks without needing a GUI.
+parsing, and local asset checks without needing a GUI. API tests cover CORS,
+key handling/redaction, real connection tests, redirects, `Retry-After`,
+payload limits, compressed SSE decoding, and stream interruption. The same
+checks run in GitHub Actions (`.github/workflows/ci.yml`) on Python 3.12.
 
 ## Current limitations
 
@@ -313,11 +336,22 @@ parsing, and local asset checks without needing a GUI.
 - **OCR extras are optional.** Pix2Text + CPU inference packages are not
   installed by default (they are large). Without `pip install -e ".[ocr]"`, the
   Reader still supports capture/preview/manual editing/saving/chat, but local
-  OCR reports an explicit unavailable error. Tests mock the OCR engine.
-- **Live verification.** The TokenRouter endpoint (`api.tokenrouter.com/v1`),
-  streaming completion, and `/api/test` real completion were smoke-tested with
-  the local `.env` key. The deployed Render service was not redeployed from this
-  environment, so the hosted deployment still needs a redeploy/authorization.
+  OCR reports an explicit unavailable error. Tests mock the OCR engine. The
+  Pix2Text adapter was checked against the Pix2Text 1.1.7 package API, but real
+  runtime OCR was not executed in this environment because the OCR extra was
+  not installed; first initialization may download model weights unless cached.
+- **Live verification.** On 2026-12-23 the TokenRouter endpoint
+  (`https://api.tokenrouter.com/v1`) was smoke-tested directly with the local
+  `.env` key (key not printed or logged): the real connection test returned
+  `L.A.R.P.Y. online`, model discovery returned 187 models including
+  `deepseek/deepseek-v4.1-flash-1214-free`, and a streaming completion finished
+  with a `stop` reason. The deployed Render API at
+  `https://larpy-api.onrender.com/api/health` timed out from this environment,
+  so production deployment still needs an account-side redeploy/verification;
+  the GitHub Pages site `https://larpsociety.ir` returned HTTP 200.
+- **Web Reader is informational only.** The hosted browser client cannot run
+  local OCR or capture the desktop; its Reader modal explains the desktop
+  workflow instead of pretending to process images locally.
 
 
 ## L.A.R.P.Y. Web + hosted Python API
@@ -329,9 +363,18 @@ streaming requests to TokenRouter. The browser sends its provider key in
 
 The web client uses an SSE-event-aware stream parser (CRLF/multiline/chunk-safe),
 shows connection/stream errors in the UI, supports Stop/cancellation through the
-proxy, and keeps the key in session storage only. CORS allows the configured
-deployed origins plus localhost development origins and
-`Content-Type`/`X-API-Key` preflight headers.
+proxy, and keeps the key in session storage only with an explicit **Clear saved
+key** action. Provider/backend errors are redacted before display, and partial
+replies from failed or stopped streams stay visible marked `partial · not saved`
+without being written to `localStorage`. CORS allows the configured deployed
+origins plus localhost development origins and `Content-Type`/`X-API-Key`
+preflight headers.
+
+The web **Test connection** flow checks backend health and then performs a real
+minimal completion; only a successful completion shows Connected and saves the
+verified base URL/model/key for the tab. **Discover models** only loads the
+model list and does not claim a verified connection. The browser Reader modal
+is informational: local capture and CPU OCR run only in the desktop app.
 
 ### Deploy the Python API (Render)
 
@@ -345,8 +388,10 @@ deployed origins plus localhost development origins and
    with that actual Render URL.
 6. Paste your TokenRouter API key and press **Test connection**. The test checks
    backend health and sends a tiny real completion to TokenRouter with the selected
-   model to validate the key and route.
-7. Save settings and send a chat message.
+   model to validate the key and route; success saves the verified settings for
+   this browser tab.
+7. Send a chat message. You can still edit and **Save settings** manually; a
+   changed configuration resets the connection badge to unverified until tested.
 
 The verified TokenRouter OpenAI-compatible base URL for this project is
 `https://api.tokenrouter.com/v1`. The backend uses that endpoint by default
@@ -354,12 +399,27 @@ The verified TokenRouter OpenAI-compatible base URL for this project is
 key format and rejects this project's TokenRouter key.
 Do not paste API keys into GitHub, `render.yaml`, source code, or issue reports.
 
+Backend configuration is provider-neutral:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `PROVIDER_BASE_URL` | `https://api.tokenrouter.com/v1` | OpenAI-compatible upstream base URL used by the proxy. |
+| `DEFAULT_MODEL` | `deepseek/deepseek-v4.1-flash-1214-free` | Default model when `/api/test` or `/api/chat/completions` omits `model`. |
+| `PROVIDER_TIMEOUT` | `180` | Upstream read timeout in seconds (5–600). |
+| `APP_ORIGIN` | `https://larpsociety.ir` | Extra CORS-allowed origin for deployments. |
+
+The proxy keys are supplied per request in `X-API-Key`, never configured on the
+server. The health endpoint reports a label derived from `PROVIDER_BASE_URL`
+(`TokenRouter` for TokenRouter hosts, otherwise `OpenAI-compatible`).
+
 ### API endpoints
 
-- `GET /api/health` — service health.
+- `GET /api/health` — service health and configured provider label.
 - `GET /api/models` — validates the supplied key and returns available models.
 - `POST /api/test` — sends a tiny real completion to validate the key and selected model.
-- `POST /api/chat/completions` — streams chat-completion SSE from TokenRouter.
+- `POST /api/chat/completions` — streams chat-completion SSE from the configured
+  provider, forwarding rate-limit headers and rejecting redirects/oversized or
+  invalid requests.
 
 The Render free web service may spin down after inactivity, so its first request
 after a quiet period can take longer while it wakes up. See

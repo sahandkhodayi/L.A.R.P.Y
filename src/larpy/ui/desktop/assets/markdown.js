@@ -156,6 +156,19 @@ function mathPlugin(md) {
     `<div class="math-block">${renderMath(tokens[idx].content, true)}</div>\n`;
 }
 
+function codeBlockShell(language, codeHtml) {
+  const label = escapeHtml(language || "code");
+  return (
+    '<div class="code-block-wrap">' +
+    '<div class="code-block-bar">' +
+    `<span class="code-lang">${label}</span>` +
+    '<button type="button" class="code-copy-btn" data-action="copy-code">Copy</button>' +
+    "</div>" +
+    `<pre class="code-block hljs"><code${codeHtml}</code></pre>` +
+    "</div>"
+  );
+}
+
 function highlightCode(code, languageName) {
   const language = String(languageName || "")
     .trim()
@@ -169,14 +182,14 @@ function highlightCode(code, languageName) {
           language: safeLanguage,
           ignoreIllegals: true,
         });
-        return `<pre class="code-block hljs"><code class="language-${safeLanguage}">${result.value}</code></pre>`;
+        return codeBlockShell(safeLanguage, ` class="language-${safeLanguage}">${result.value}`);
       } catch {
         /* fall back to plain code */
       }
     }
   }
   const cls = safeLanguage ? ` class="language-${safeLanguage}"` : "";
-  return `<pre class="code-block hljs"><code${cls}>${escapeHtml(code)}</code></pre>`;
+  return codeBlockShell(safeLanguage, `${cls}>${escapeHtml(code)}`);
 }
 
 let renderer = null;

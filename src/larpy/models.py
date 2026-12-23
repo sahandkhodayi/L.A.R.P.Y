@@ -91,3 +91,20 @@ class StreamComplete:
 
 
 StreamEvent = TextDelta | StreamComplete
+
+
+@dataclass(frozen=True, slots=True)
+class ConnectionTestResult:
+    """Result of a real, minimal provider completion used for diagnostics."""
+
+    model: str
+    reply: str
+    latency_ms: int
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "status": "ok",
+            "model": self.model,
+            "reply": self.reply,
+            "latency_ms": self.latency_ms,
+        }
