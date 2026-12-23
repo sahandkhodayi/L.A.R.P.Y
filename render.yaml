@@ -10,6 +10,6 @@ services:
       - key: APP_ORIGIN
         value: https://larpsociety.ir
       - key: PROVIDER_BASE_URL
-        value: https://api.tokenrouter.io/v1
+        value: https://api.tokenrouter.com/v1
       - key: DEFAULT_MODEL
         value: deepseek/deepseek-v4.1-flash-1214-free

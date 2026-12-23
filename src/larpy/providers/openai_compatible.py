@@ -209,7 +209,10 @@ class OpenAICompatibleProvider:
                 raise ProviderResponseError(
                     f"Provider returned an error instead of an event stream: {error_detail}"
                 )
-            raise ProviderResponseError("The provider returned an empty or non-streaming response.")
+            raise ProviderResponseError(
+                "The provider returned an empty or non-streaming response. "
+                "If you are using a reasoning model, try a higher output token limit."
+            )
         if not saw_done and finish_reason is None:
             raise ProviderResponseError(
                 "The provider stream ended before the response was complete."

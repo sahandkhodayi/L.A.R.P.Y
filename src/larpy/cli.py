@@ -69,8 +69,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.tui:
             return asyncio.run(_run(settings))
-        from larpy.ui.desktop import run_desktop
         from larpy.ui.desktop.platform_support import probe_desktop_environment
+        from larpy.ui.desktop.shell import run_desktop
 
         environment = probe_desktop_environment()
         if not environment.available:

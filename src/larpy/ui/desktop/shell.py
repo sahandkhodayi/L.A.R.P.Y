@@ -10,10 +10,13 @@ from pathlib import Path
 from typing import Any
 
 from larpy import __version__
+from larpy.capture import CaptureStore, create_capture_manager
 from larpy.config import Settings
 from larpy.conversation.service import ConversationService
 from larpy.errors import ConfigError, DesktopError
+from larpy.extraction.ocr import OcrService, create_ocr_service
 from larpy.providers import create_provider
+from larpy.reader import ReaderService
 from larpy.storage.sqlite import SQLiteConversationStore
 from larpy.ui.desktop.bridge import DesktopBridge
 from larpy.ui.desktop.controller import DesktopRuntime, RuntimeInfo
@@ -45,6 +48,9 @@ def _build_runtime(settings: Settings) -> DesktopRuntime:
         system_prompt_enabled=bool(settings.system_prompt),
         app_version=__version__,
     )
+    capture_store = CaptureStore(settings.db_path.expanduser().parent / "captures")
+    capture_manager = create_capture_manager(capture_store)
+    ocr_service: OcrService = create_ocr_service()
 
     def service_factory() -> tuple[ConversationService, Callable[[], None]]:
         store = SQLiteConversationStore(settings.db_path)
@@ -61,7 +67,18 @@ def _build_runtime(settings: Settings) -> DesktopRuntime:
         )
         return service, store.close
 
-    return DesktopRuntime(service_factory=service_factory, info=info)
+    def reader_factory(service: ConversationService) -> ReaderService:
+        return ReaderService(
+            store=service.store,
+            capture_manager=capture_manager,
+            ocr_service=ocr_service,
+        )
+
+    return DesktopRuntime(
+        service_factory=service_factory,
+        info=info,
+        reader_factory=reader_factory,
+    )
 
 
 def _apply_dark_titlebar() -> None:

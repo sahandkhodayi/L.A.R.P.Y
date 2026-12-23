@@ -2,13 +2,17 @@
 
 A local, terminal-based personal AI system assistant powered by cloud LLM APIs.
 
-This repository contains the **Sprint 1 foundation** (a terminal chat
-interface, `larpy --tui`) plus the **Milestone 1 desktop application**
-(`larpy`): a compact floating window built with pywebview/WebView2 that streams
-responses from an OpenAI-compatible provider (default: TokenRouter) and persists
-conversations in local SQLite. It is text-only, has no tools, and never executes
-model-generated code or commands. Screen capture is a placeholder for a future
-milestone.
+This repository contains the terminal chat interface (`larpy --tui`), the
+desktop application (`larpy`) built with pywebview/WebView2, the local
+**Reader** (capture/import → preview → CPU OCR for text + LaTeX → DeepSeek
+study modes → local reading history), and the hosted web client (`index.html`)
+plus FastAPI proxy (`api/main.py`).
+
+The default provider route is TokenRouter's OpenAI-compatible
+`https://api.tokenrouter.com/v1` with model
+`deepseek/deepseek-v4.1-flash-1214-free`. That route is text-only, so the
+default Reader workflow is: **image → local OCR → extracted text/LaTeX →
+DeepSeek text API**. Images are never sent to the text-only model.
 
 ## Requirements
 
@@ -68,6 +72,7 @@ larpy
 | `LARPY_REQUEST_TIMEOUT` | No | `60` | Request timeout in seconds (greater than 0, at most 600). |
 | `LARPY_SYSTEM_PROMPT` | No | built-in prompt | Override the system prompt. Set it to an empty value to disable it. |
 | `LARPY_HOTKEY` | No | `Ctrl+Shift+Space` | Global show/hide shortcut for the Windows desktop window. |
+| `LARPY_VISION_PROVIDER` / `LARPY_VISION_MODEL` | No | — | Optional, disabled-by-default route for future direct image understanding. Set both only after verifying image input works; the Reader uses local OCR + text API by default. |
 
 ## Run
 
@@ -94,12 +99,57 @@ Windows using the native pywebview/WebView2 shell:
   window controls (minimize, maximize, close, resize), and remembered window
   geometry/theme in `desktop.json` alongside the database (default
   `~/.larpy/desktop.json`).
-- The screenshot button is a placeholder for future local OCR integration;
-  attachments are also a placeholder.
+- **Reader · Capture & OCR:**
+  - Explicit user-triggered region capture, full-screen capture, image-file
+    import, clipboard image paste (`Ctrl+V` while Reader is open), and
+    drag-and-drop onto the Reader drop zone.
+  - Always shows a local image preview first. Nothing is uploaded by capture,
+    import, or OCR; sending to the model requires an explicit **Send to model**
+    action after reviewing/editing the OCR text.
+  - Local CPU OCR with Pix2Text (optional extra) preserves text + LaTeX for
+    inline/display formulas, headings/lists, reading order, block confidence,
+    and low-confidence warnings. Install with `pip install -e ".[ocr]"`; no GPU
+    or local LLM is required.
+  - Editable extracted Markdown/LaTeX with live local KaTeX preview using the
+    existing bundled KaTeX assets. Warnings are visible before sending.
+  - Study modes: **Explain**, **Math Tutor**, **Solve**, **Notes**, **Quiz**,
+    and **Ask** (question about the page). Prompts frame OCR content as
+    untrusted, warn that OCR may contain mistakes, require preserving LaTeX,
+    flag uncertain symbols, and forbid inventing missing source content.
+  - Extracted pages become conversation context, so follow-up questions work
+    without resending the image. The page is linked to its conversation and
+    saved with OCR text, LaTeX blocks, warnings, metadata, and optional local
+    image in SQLite + the private captures folder.
+  - Reading history: reopen saved pages, edit/save OCR text, delete a page and
+    its local image safely.
+  - Optional text-only provider route stays text-only; separate
+    `LARPY_VISION_PROVIDER`/`LARPY_VISION_MODEL` settings exist only for a
+    future verified image-input route and are disabled by default.
 
 On WSL/Linux, the desktop shell requires a supported pywebview GUI backend
 (GTK WebKit / Qt) and native Windows features (WebView2, global hotkey) are not
 available; use `larpy --tui` there.
+
+### Reader (`larpy` desktop)
+
+Press **Reader · Capture & OCR** in the sidebar (or the composer's **Reader** /
+**Image** buttons) to open the Reader workflow:
+
+1. Use **Capture region**, **Capture full screen**, **Import image file**, drag
+   and drop an image onto the drop zone, or press `Ctrl+V` with an image on the
+   clipboard. The image is stored locally in a private temp folder and previewed.
+2. Press **Extract text & math** to run local CPU OCR with Pix2Text (requires
+   `pip install -e ".[ocr]"`). Text, inline/display LaTeX, reading order,
+   headings/lists, confidence warnings, and OCR errors are shown in the Reader.
+3. Review/edit the extracted Markdown/LaTeX and check the rendered KaTeX
+   preview. Press **Save page locally** to persist the image, OCR text, blocks,
+   warnings, and metadata in SQLite + the local captures folder.
+4. Choose **Explain**, **Math Tutor**, **Solve**, **Notes**, **Quiz**, or
+   **Ask** (enter a question), then press **Send to model**. The OCR content is
+   framed as untrusted reference material and sent to the configured DeepSeek
+   text model. Follow-up questions in the main chat keep the page as context
+   without resending the image.
+5. Reopen or delete saved pages from the Reader's saved-page history.
 
 ### Terminal interface (`--tui`)
 
@@ -131,6 +181,12 @@ src/larpy/
   config.py              Environment parsing, validation, .env loader
   errors.py              User-facing error hierarchy (no secrets in messages)
   models.py              Provider-neutral messages, conversations, stream events
+  extraction/
+    models.py            Extraction blocks, warnings, records (typed)
+    formatter.py         Reading-order Markdown + LaTeX formatting, warnings
+    ocr.py               Lazy CPU Pix2Text engine + OCR orchestration/timeouts
+    preview.py           OCR prompt framing, study modes, preview payloads
+  reader.py              Reader workflow service over capture + OCR + SQLite
   providers/
     base.py              ChatProvider protocol + capability metadata
     openai_compatible.py httpx client, SSE parsing, HTTP/network error mapping
@@ -139,6 +195,9 @@ src/larpy/
   storage/
     base.py              ConversationStore protocol
     sqlite.py            SQLite schema v2, forward migrations, CRUD, WAL mode
+    capture/             Local screen capture/import adapters + managed files
+    extraction/          OCR formatting, LaTeX/Reader prompts, local OCR
+    reader.py            Reader service: capture/import -> preview -> OCR -> save
   ui/
     app.py               Textual app, widgets, commands, streaming worker (--tui)
     commands.py          Slash-command parser (pure)
@@ -221,11 +280,14 @@ parsing, and local asset checks without needing a GUI.
 
 ## Current limitations
 
-- **Text-only.** The configured TokenRouter route is text-only. The desktop
-  Capture button is a placeholder; OCR and vision are future work.
+- **Text-only default model.** The configured TokenRouter route is text-only.
+  The Reader therefore uses the local OCR → text/LaTeX → DeepSeek workflow;
+  direct image understanding is not enabled unless a separate vision route is
+  configured and verified.
 - **Think mode is capability-gated.** The Think toggle is disabled because no
   currently configured provider/model advertises reasoning support; it is never
-  simulated. Attachments are also a placeholder.
+  simulated. Arbitrary non-image attachments are not supported; image handling
+  goes through the Reader (local preview + OCR, never raw image upload).
 - **Desktop shell target.** The native desktop window is primary on Windows
   (WebView2 + RegisterHotKey). WSL/Linux can run the Textual UI with
   `larpy --tui`; desktop launch there requires an installed pywebview GUI backend
@@ -244,12 +306,18 @@ parsing, and local asset checks without needing a GUI.
   persist across restarts.
 - **Single local profile.** One SQLite database, no multi-user separation or
   encryption at rest.
-- **Live gateway smoke test not yet run.** The test suite is fully mocked.
-  Verify the real TokenRouter route with a small prompt after setting
-  `LARPY_API_KEY`.
-- **Platform verification.** Developed and tested on Linux/WSL with Python
-  3.12; code targets Python 3.11+ and uses cross-platform libraries (`pathlib`,
-  Textual, SQLite, httpx), but has not yet been exercised on native Windows.
+- **Platform verification.** Developed and tested primarily on Linux/WSL with
+  Python 3.12; code targets Python 3.11+ and uses cross-platform libraries
+  (`pathlib`, Textual, SQLite, httpx), but has not yet been exercised on native
+  Windows in this environment.
+- **OCR extras are optional.** Pix2Text + CPU inference packages are not
+  installed by default (they are large). Without `pip install -e ".[ocr]"`, the
+  Reader still supports capture/preview/manual editing/saving/chat, but local
+  OCR reports an explicit unavailable error. Tests mock the OCR engine.
+- **Live verification.** The TokenRouter endpoint (`api.tokenrouter.com/v1`),
+  streaming completion, and `/api/test` real completion were smoke-tested with
+  the local `.env` key. The deployed Render service was not redeployed from this
+  environment, so the hosted deployment still needs a redeploy/authorization.
 
 
 ## L.A.R.P.Y. Web + hosted Python API
@@ -258,6 +326,12 @@ The GitHub Pages web client lives at `index.html`. It talks to a small FastAPI
 service defined in `api/main.py`; the Python service relays OpenAI-compatible
 streaming requests to TokenRouter. The browser sends its provider key in
 `X-API-Key` for each request. The backend does not persist or log that key.
+
+The web client uses an SSE-event-aware stream parser (CRLF/multiline/chunk-safe),
+shows connection/stream errors in the UI, supports Stop/cancellation through the
+proxy, and keeps the key in session storage only. CORS allows the configured
+deployed origins plus localhost development origins and
+`Content-Type`/`X-API-Key` preflight headers.
 
 ### Deploy the Python API (Render)
 
@@ -270,11 +344,14 @@ streaming requests to TokenRouter. The browser sends its provider key in
 5. Open the GitHub Pages website, open Settings, and replace the Python API URL
    with that actual Render URL.
 6. Paste your TokenRouter API key and press **Test connection**. The test checks
-   backend health and calls TokenRouter's `/v1/models` endpoint to validate the key.
+   backend health and sends a tiny real completion to TokenRouter with the selected
+   model to validate the key and route.
 7. Save settings and send a chat message.
 
-The current TokenRouter OpenAI-compatible base URL is
-`https://api.tokenrouter.io/v1`. The backend uses that endpoint by default.
+The verified TokenRouter OpenAI-compatible base URL for this project is
+`https://api.tokenrouter.com/v1`. The backend uses that endpoint by default
+(overridable with `PROVIDER_BASE_URL`). `api.tokenrouter.io` expects a different
+key format and rejects this project's TokenRouter key.
 Do not paste API keys into GitHub, `render.yaml`, source code, or issue reports.
 
 ### API endpoints

@@ -11,7 +11,8 @@ from larpy.errors import (
     InvalidInputError,
     ProviderResponseError,
 )
-from larpy.extraction.preview import wrap_extraction_for_provider
+from larpy.extraction.models import ExtractionWarning
+from larpy.extraction.preview import mode_from_source_kind, wrap_extraction_for_provider
 from larpy.models import (
     ChatMessage,
     Conversation,
@@ -116,6 +117,11 @@ class ConversationService:
     @property
     def provider_name(self) -> str:
         return self._provider.name
+
+    @property
+    def store(self) -> ConversationStore:
+        """Persistent store owned by this service (used by the Reader backend)."""
+        return self._store
 
     @property
     def capabilities(self) -> ProviderCapabilities:
@@ -243,6 +249,15 @@ class ConversationService:
         self._messages = [message.to_chat_message() for message in stored]
         self._records = list(stored)
 
+    def _extraction_warnings(self, extraction_id: int | None) -> tuple[ExtractionWarning, ...]:
+        if extraction_id is None:
+            return ()
+        try:
+            record = self._store.get_extraction(extraction_id)
+        except Exception:
+            return ()
+        return () if record is None else record.warnings
+
     def _build_request_messages(
         self, user_text: str, *, source: MessageSource | None = None
     ) -> list[ChatMessage]:
@@ -254,22 +269,29 @@ class ConversationService:
             if (
                 record is not None
                 and record.source is not None
-                and record.source.kind == "extraction"
+                and record.source.kind.startswith("extraction")
                 and message.role is Role.USER
             ):
                 messages.append(
                     ChatMessage(
                         role=Role.USER,
-                        content=wrap_extraction_for_provider(message.content),
+                        content=wrap_extraction_for_provider(
+                            message.content,
+                            mode=mode_from_source_kind(record.source.kind),
+                            warnings=self._extraction_warnings(record.source.extraction_id),
+                        ),
                     )
                 )
             else:
                 messages.append(message)
-        final_content = (
-            wrap_extraction_for_provider(user_text)
-            if source is not None and source.kind == "extraction"
-            else user_text
-        )
+        if source is not None and source.kind.startswith("extraction"):
+            final_content = wrap_extraction_for_provider(
+                user_text,
+                mode=mode_from_source_kind(source.kind),
+                warnings=self._extraction_warnings(source.extraction_id),
+            )
+        else:
+            final_content = user_text
         messages.append(ChatMessage(role=Role.USER, content=final_content))
         return messages
 

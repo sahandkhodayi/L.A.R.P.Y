@@ -100,6 +100,71 @@ class DesktopBridge:
         return self._runtime.open_external(url)
 
     # ------------------------------------------------------------------
+    # Reader API
+    # ------------------------------------------------------------------
+
+    def reader_state(self) -> dict[str, Any]:
+        return self._runtime.reader_state()
+
+    def reader_capture_page(self, prefer_region: Any = True) -> dict[str, Any]:
+        return self._runtime.capture_page(prefer_region)
+
+    def reader_capture_fullscreen(self) -> dict[str, Any]:
+        return self._runtime.capture_fullscreen()
+
+    def reader_import_image_file(self) -> dict[str, Any]:
+        window = self._require_window()
+        dialog_type: Any
+        try:
+            import webview
+
+            dialog_type = webview.FileDialog.OPEN
+        except Exception:
+            dialog_type = 10  # pywebview OPEN_DIALOG fallback
+        try:
+            selected = window.create_file_dialog(
+                dialog_type,
+                allow_multiple=False,
+                file_types=("Images (*.png;*.jpg;*.jpeg;*.webp;*.bmp)",),
+            )
+        except Exception as exc:
+            raise DesktopError(f"Could not open the image picker: {type(exc).__name__}") from exc
+        if not selected:
+            return {"cancelled": True, "extraction": None}
+        path = selected[0] if isinstance(selected, (list, tuple)) else str(selected)
+        if not isinstance(path, str) or not path:
+            return {"cancelled": True, "extraction": None}
+        return self._runtime.import_image_path(path)
+
+    def reader_import_image_data_url(
+        self, data_url: Any, filename: Any = None, source_kind: Any = "image_file"
+    ) -> dict[str, Any]:
+        return self._runtime.import_image_data_url(data_url, filename, source_kind)
+
+    def reader_run_ocr(self, extraction_id: Any) -> dict[str, Any]:
+        return self._runtime.run_ocr(extraction_id)
+
+    def reader_update_markdown(self, extraction_id: Any, markdown: Any) -> dict[str, Any]:
+        return self._runtime.update_extraction_markdown(extraction_id, markdown)
+
+    def reader_save_extraction(self, extraction_id: Any, markdown: Any = None) -> dict[str, Any]:
+        return self._runtime.save_extraction(extraction_id, markdown)
+
+    def reader_get_extraction(self, extraction_id: Any) -> dict[str, Any]:
+        return self._runtime.get_extraction(extraction_id)
+
+    def reader_list_extractions(self) -> dict[str, Any]:
+        return self._runtime.list_extractions()
+
+    def reader_delete_extraction(self, extraction_id: Any) -> dict[str, Any]:
+        return self._runtime.delete_extraction(extraction_id)
+
+    def reader_send_extraction(
+        self, extraction_id: Any, mode: Any = "explain", question: Any = None
+    ) -> dict[str, Any]:
+        return self._runtime.send_extraction(extraction_id, mode, question)
+
+    # ------------------------------------------------------------------
     # Preferences / window controls
     # ------------------------------------------------------------------
 

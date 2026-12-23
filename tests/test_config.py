@@ -37,6 +37,8 @@ def test_defaults_from_env() -> None:
     assert settings.system_prompt == DEFAULT_SYSTEM_PROMPT.strip()
     assert "L.A.R.P.Y." in settings.system_prompt
     assert settings.hotkey == DEFAULT_HOTKEY == "Ctrl+Shift+Space"
+    assert settings.vision_provider is None
+    assert settings.vision_model is None
 
 
 def test_custom_values_and_normalization() -> None:
@@ -66,6 +68,33 @@ def test_custom_values_and_normalization() -> None:
 def test_empty_system_prompt_disables_it() -> None:
     settings = Settings.from_env(make_env(LARPY_SYSTEM_PROMPT=""))
     assert settings.system_prompt == ""
+
+
+def test_optional_vision_configuration_is_validated_but_disabled_by_default() -> None:
+    settings = Settings.from_env(
+        make_env(
+            LARPY_VISION_PROVIDER=" OpenAI_Compatible ",
+            LARPY_VISION_MODEL=" provider/vision-model ",
+        )
+    )
+    assert settings.vision_provider == "openai_compatible"
+    assert settings.vision_model == "provider/vision-model"
+
+    empty = Settings.from_env(make_env(LARPY_VISION_PROVIDER="", LARPY_VISION_MODEL=""))
+    assert empty.vision_provider is None and empty.vision_model is None
+
+    with pytest.raises(ConfigError, match="Set both LARPY_VISION_PROVIDER"):
+        Settings.from_env(make_env(LARPY_VISION_PROVIDER="openai_compatible"))
+    with pytest.raises(ConfigError, match="Set both LARPY_VISION_PROVIDER"):
+        Settings.from_env(make_env(LARPY_VISION_MODEL="provider/vision-model"))
+    with pytest.raises(ConfigError, match="Unsupported LARPY_VISION_PROVIDER"):
+        Settings.from_env(
+            make_env(LARPY_VISION_PROVIDER="bogus", LARPY_VISION_MODEL="provider/vision-model")
+        )
+    with pytest.raises(ConfigError, match="LARPY_MODEL must not contain whitespace"):
+        Settings.from_env(
+            make_env(LARPY_VISION_PROVIDER="openai_compatible", LARPY_VISION_MODEL="bad model")
+        )
 
 
 @pytest.mark.parametrize(

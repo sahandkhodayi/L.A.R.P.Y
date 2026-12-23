@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+import numbers
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -23,7 +25,7 @@ class FormattedExtraction:
 
 
 def _safe_float(value: Any) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, bool) or not isinstance(value, numbers.Real):
         return None
     number = float(value)
     if not math.isfinite(number):
@@ -31,7 +33,18 @@ def _safe_float(value: Any) -> float | None:
     return max(0.0, min(1.0, number))
 
 
+def _as_plain(value: Any) -> Any:
+    """Convert numpy/Pix2Text scalar/array values into plain Python containers."""
+    if hasattr(value, "tolist"):
+        try:
+            return value.tolist()
+        except Exception:
+            return value
+    return value
+
+
 def _bbox_from_position(position: Any) -> tuple[float, float, float, float] | None:
+    position = _as_plain(position)
     if not isinstance(position, (list, tuple)) or not position:
         return None
     xs: list[float] = []
@@ -61,10 +74,15 @@ def normalize_ocr_blocks(raw_blocks: Sequence[Mapping[str, Any]]) -> tuple[Extra
     for raw in raw_blocks:
         if not isinstance(raw, Mapping):
             continue
-        raw_type = str(raw.get("type", "unknown")).strip().lower()
-        text = str(raw.get("text", "") or "").strip()
-        line_raw = raw.get("line_number")
-        line_number = int(line_raw) if isinstance(line_raw, (int, float)) else None
+        raw_type = str(_as_plain(raw.get("type", "unknown"))).strip().lower()
+        raw_text = _as_plain(raw.get("text", ""))
+        text = str(raw_text or "").strip()
+        line_raw = _as_plain(raw.get("line_number"))
+        line_number = (
+            int(line_raw)
+            if isinstance(line_raw, numbers.Integral) and not isinstance(line_raw, bool)
+            else None
+        )
         confidence = _safe_float(raw.get("score"))
         bbox = _bbox_from_position(raw.get("position"))
         if raw_type == "text":
@@ -114,6 +132,21 @@ def _append_inline_piece(current: str, piece: str) -> str:
 class _LineGroup:
     line_number: int | None
     blocks: list[ExtractionBlock]
+
+
+_LIST_LINE_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
+_HEADING_LINE_RE = re.compile(r"^\s{0,3}#{1,6}\s+")
+_QUOTE_LINE_RE = re.compile(r"^\s{0,3}>\s?")
+
+
+def _line_style(line: str) -> str:
+    if _LIST_LINE_RE.match(line):
+        return "list"
+    if _HEADING_LINE_RE.match(line):
+        return "heading"
+    if _QUOTE_LINE_RE.match(line):
+        return "quote"
+    return "text"
 
 
 def _group_lines(blocks: Sequence[ExtractionBlock]) -> list[_LineGroup]:
@@ -184,21 +217,28 @@ def format_ocr_blocks(
 
     paragraphs: list[str] = []
     current_paragraph_lines: list[str] = []
+    paragraph_style = "text"
 
     def flush_paragraph() -> None:
+        nonlocal paragraph_style
         if not current_paragraph_lines:
+            paragraph_style = "text"
             return
-        merged = ""
-        for line in current_paragraph_lines:
-            if not merged:
-                merged = line
-            elif merged.endswith("-") and line[:1].islower():
-                merged = merged[:-1] + line
-            else:
-                merged = merged + " " + line
+        if paragraph_style == "list":
+            merged = "\n".join(current_paragraph_lines)
+        else:
+            merged = ""
+            for line in current_paragraph_lines:
+                if not merged:
+                    merged = line
+                elif merged.endswith("-") and line[:1].islower():
+                    merged = merged[:-1] + line
+                else:
+                    merged = merged + " " + line
         if merged.strip():
             paragraphs.append(merged.strip())
         current_paragraph_lines.clear()
+        paragraph_style = "text"
 
     groups = _group_lines(blocks)
     previous_line_box: tuple[float, float, float, float] | None = None
@@ -249,13 +289,31 @@ def format_ocr_blocks(
                 max(box[2] for box in line_box_parts),
                 max(box[3] for box in line_box_parts),
             )
+        style = _line_style(line)
+        vertical_break = False
         if previous_line_box is not None and line_box is not None:
             previous_height = max(1.0, previous_line_box[3] - previous_line_box[1])
             vertical_gap = line_box[1] - previous_line_box[3]
             if vertical_gap > max(10.0, previous_height * 0.75):
+                vertical_break = True
+        if vertical_break:
+            flush_paragraph()
+        if style == "list":
+            if paragraph_style != "list":
                 flush_paragraph()
-        current_paragraph_lines.append(line.strip())
-        previous_line_box = line_box
+            paragraph_style = "list"
+            current_paragraph_lines.append(line.strip())
+        elif style in ("heading", "quote"):
+            flush_paragraph()
+            paragraphs.append(line.strip())
+        else:
+            if paragraph_style != "text":
+                flush_paragraph()
+            paragraph_style = "text"
+            current_paragraph_lines.append(line.strip())
+            previous_line_box = line_box
+            continue
+        previous_line_box = None
 
     flush_paragraph()
     markdown = "\n\n".join(paragraphs).strip()

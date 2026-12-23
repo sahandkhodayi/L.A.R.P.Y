@@ -464,6 +464,40 @@ async def test_connect_error_becomes_connection_error() -> None:
     assert API_KEY not in str(error)
 
 
+async def test_reasoning_content_chunks_are_ignored_until_content_arrives() -> None:
+    body = (
+        'data: {"choices":[{"delta":{"role":"assistant",'
+        '"reasoning_content":"think"},"finish_reason":null}]}\n\n'
+        + chunk_event("42")
+        + chunk_event(finish_reason="stop")
+        + DONE
+    )
+    provider = content_provider(body)
+    events = await collect_events(provider)
+    assert events == [TextDelta("42"), StreamComplete(finish_reason="stop")]
+
+
+async def test_cancelling_consumer_closes_upstream_stream() -> None:
+    stream = ChunkStream(
+        [chunk_event("first").encode("utf-8")],
+        gate=asyncio.Event(),
+    )
+    provider = stream_provider(stream)
+    messages = [ChatMessage(Role.USER, "Hello")]
+
+    async def consume() -> None:
+        async for _event in provider.stream_chat(messages, model=MODEL):
+            pass
+
+    task = asyncio.create_task(consume())
+    await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await provider.aclose()
+    assert stream.closed
+
+
 async def test_timeout_becomes_connection_error() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ReadTimeout("timed out", request=request)

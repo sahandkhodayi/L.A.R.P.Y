@@ -21,6 +21,9 @@ from urllib.parse import urlsplit
 from larpy import __version__
 from larpy.conversation.service import ConversationService
 from larpy.errors import DesktopError, InvalidInputError, LarpyError
+from larpy.extraction.preview import normalize_reader_mode
+from larpy.models import MessageSource
+from larpy.reader import ReaderService
 from larpy.ui.viewmodels import ConversationView, MessageView
 
 T = TypeVar("T")
@@ -28,6 +31,7 @@ T = TypeVar("T")
 EventCallback = Callable[[dict[str, Any]], None]
 CloseStore = Callable[[], None]
 ServiceFactory = Callable[[], tuple[ConversationService, CloseStore]]
+ReaderFactory = Callable[[ConversationService], ReaderService]
 
 _HISTORY_LIMIT = 200
 _MAX_EXTERNAL_URL_LENGTH = 2048
@@ -80,6 +84,7 @@ class DesktopRuntime:
         info: RuntimeInfo,
         emit: EventCallback | None = None,
         emit_interval: float = 0.033,
+        reader_factory: ReaderFactory | None = None,
     ) -> None:
         self._service_factory = service_factory
         self._info = info
@@ -88,6 +93,8 @@ class DesktopRuntime:
         self._thread: threading.Thread | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._service: ConversationService | None = None
+        self._reader_factory = reader_factory
+        self._reader: ReaderService | None = None
         self._close_store: CloseStore | None = None
         self._active_task: asyncio.Task[None] | None = None
         self._turn_counter = 0
@@ -150,6 +157,8 @@ class DesktopRuntime:
         try:
             service, self._close_store = self._service_factory()
             self._service = service
+            if self._reader_factory is not None:
+                self._reader = self._reader_factory(service)
             try:
                 service.resume_latest()
             except LarpyError as exc:
@@ -177,6 +186,10 @@ class DesktopRuntime:
             with contextlib.suppress(Exception):
                 await task
         self._active_task = None
+        reader = self._reader
+        if reader is not None:
+            with contextlib.suppress(Exception):
+                reader.cleanup_temp()
         service = self._service
         if service is not None:
             await service.aclose()
@@ -190,14 +203,14 @@ class DesktopRuntime:
             # Never let a broken UI callback abort the streaming turn.
             callback(event)
 
-    def _call(self, coroutine: Coroutine[Any, Any, T]) -> T:
+    def _call(self, coroutine: Coroutine[Any, Any, T], *, timeout: float = 30.0) -> T:
         loop = self._loop
         if self._closed or loop is None or not loop.is_running():
             coroutine.close()
             raise DesktopError("The desktop backend is not running.")
         future = asyncio.run_coroutine_threadsafe(coroutine, loop)
         try:
-            return future.result(timeout=30.0)
+            return future.result(timeout=timeout)
         except concurrent.futures.TimeoutError as exc:
             future.cancel()
             raise DesktopError("The desktop backend did not respond in time.") from exc
@@ -207,6 +220,27 @@ class DesktopRuntime:
         if service is None:
             raise DesktopError("The desktop backend is not ready.")
         return service
+
+    def _require_reader(self) -> ReaderService:
+        reader = self._reader
+        if reader is None:
+            raise DesktopError("The Reader backend is not available.")
+        return reader
+
+    def _reader_state_payload(self) -> dict[str, Any]:
+        reader = self._reader
+        if reader is None:
+            return {
+                "capture": None,
+                "ocr": {
+                    "available": False,
+                    "engine": None,
+                    "version": None,
+                    "reason": "The Reader backend is not available.",
+                },
+                "extractions": [],
+            }
+        return reader.state()
 
     def _capabilities_dict(self, service: ConversationService) -> dict[str, bool]:
         capabilities = service.capabilities
@@ -272,6 +306,7 @@ class DesktopRuntime:
             "app": {"name": "L.A.R.P.Y.", "version": __version__},
             "settings": self._info.to_dict(),
             "startup_error": self._startup_error,
+            "reader": self._reader_state_payload(),
             **self._state_payload(),
         }
         payload["capabilities"] = self._capabilities_dict(service)
@@ -326,9 +361,11 @@ class DesktopRuntime:
         stripped = text.strip()
         if not stripped:
             raise InvalidInputError("Message cannot be empty.")
-        return self._call(self._start_turn(stripped))
+        return self._call(self._start_turn(stripped, source=None))
 
-    async def _start_turn(self, text: str) -> dict[str, Any]:
+    async def _start_turn(
+        self, text: str, *, source: MessageSource | None = None
+    ) -> dict[str, Any]:
         service = self._require_service()
         if self._active_task is not None and not self._active_task.done():
             raise InvalidInputError("A reply is already being generated.")
@@ -336,8 +373,162 @@ class DesktopRuntime:
             raise InvalidInputError("A reply is already being generated.")
         self._turn_counter += 1
         turn_id = f"turn-{self._turn_counter}"
-        self._active_task = asyncio.create_task(self._run_turn(text, turn_id))
+        self._active_task = asyncio.create_task(self._run_turn(text, turn_id, source=source))
         return {"turn_id": turn_id}
+
+    # ------------------------------------------------------------------
+    # Reader API (capture -> preview -> OCR -> send/save/delete)
+    # ------------------------------------------------------------------
+
+    def reader_state(self) -> dict[str, Any]:
+        return self._call(self._reader_state())
+
+    async def _reader_state(self) -> dict[str, Any]:
+        return self._reader_state_payload()
+
+    def _reader_result(
+        self, *, extraction: dict[str, Any] | None = None, **extra: Any
+    ) -> dict[str, Any]:
+        return {"extraction": extraction, "reader": self._reader_state_payload(), **extra}
+
+    def capture_page(self, prefer_region: Any = True) -> dict[str, Any]:
+        if not isinstance(prefer_region, bool):
+            raise InvalidInputError("prefer_region must be true or false.")
+        return self._call(self._capture_page(prefer_region), timeout=900.0)
+
+    async def _capture_page(self, prefer_region: bool) -> dict[str, Any]:
+        reader = self._require_reader()
+        result = reader.capture_page(prefer_region=prefer_region)
+        if result is None:
+            return {"cancelled": True, "extraction": None, "reader": self._reader_state_payload()}
+        return self._reader_result(extraction=result, cancelled=False)
+
+    def capture_fullscreen(self) -> dict[str, Any]:
+        return self._call(self._capture_fullscreen(), timeout=120.0)
+
+    async def _capture_fullscreen(self) -> dict[str, Any]:
+        extraction = self._require_reader().capture_fullscreen()
+        return self._reader_result(extraction=extraction)
+
+    def import_image_path(self, path: Any) -> dict[str, Any]:
+        if not isinstance(path, str) or not path.strip() or len(path) > 4096:
+            raise InvalidInputError("Image path is not valid.")
+        from pathlib import Path
+
+        return self._call(self._import_image_path(Path(path)), timeout=120.0)
+
+    async def _import_image_path(self, path: Any) -> dict[str, Any]:
+        extraction = self._require_reader().import_file(path)
+        return self._reader_result(extraction=extraction)
+
+    def import_image_data_url(
+        self, data_url: Any, filename: Any = None, source_kind: Any = "image_file"
+    ) -> dict[str, Any]:
+        if not isinstance(data_url, str):
+            raise InvalidInputError("Image data must be a data URL.")
+        if filename is not None and not isinstance(filename, str):
+            raise InvalidInputError("Image filename must be text.")
+        if not isinstance(source_kind, str):
+            raise InvalidInputError("Image source kind must be text.")
+        return self._call(
+            self._import_image_data_url(data_url, filename, source_kind), timeout=120.0
+        )
+
+    async def _import_image_data_url(
+        self, data_url: str, filename: str | None, source_kind: str
+    ) -> dict[str, Any]:
+        extraction = self._require_reader().import_data_url(
+            data_url, filename=filename, source_kind=source_kind
+        )
+        return self._reader_result(extraction=extraction)
+
+    def run_ocr(self, extraction_id: Any) -> dict[str, Any]:
+        return self._call(self._run_ocr(extraction_id), timeout=600.0)
+
+    async def _run_ocr(self, extraction_id: Any) -> dict[str, Any]:
+        reader = self._require_reader()
+        self._emit({"type": "reader_ocr_started", "extraction_id": extraction_id})
+        try:
+            extraction = await reader.run_ocr(extraction_id)
+        except LarpyError as exc:
+            self._emit(
+                {
+                    "type": "reader_ocr_error",
+                    "extraction_id": extraction_id,
+                    "message": str(exc),
+                }
+            )
+            raise
+        return self._reader_result(extraction=extraction)
+
+    def update_extraction_markdown(self, extraction_id: Any, markdown: Any) -> dict[str, Any]:
+        return self._call(self._update_extraction_markdown(extraction_id, markdown))
+
+    async def _update_extraction_markdown(
+        self, extraction_id: Any, markdown: Any
+    ) -> dict[str, Any]:
+        extraction = self._require_reader().update_markdown(extraction_id, markdown)
+        return self._reader_result(extraction=extraction)
+
+    def save_extraction(self, extraction_id: Any, markdown: Any = None) -> dict[str, Any]:
+        return self._call(self._save_extraction(extraction_id, markdown), timeout=60.0)
+
+    async def _save_extraction(self, extraction_id: Any, markdown: Any) -> dict[str, Any]:
+        extraction = self._require_reader().save_page(extraction_id, markdown=markdown)
+        return self._reader_result(extraction=extraction)
+
+    def get_extraction(self, extraction_id: Any) -> dict[str, Any]:
+        return self._call(self._get_extraction(extraction_id))
+
+    async def _get_extraction(self, extraction_id: Any) -> dict[str, Any]:
+        return self._require_reader().get_extraction(extraction_id)
+
+    def list_extractions(self) -> dict[str, Any]:
+        return self._call(self._list_extractions())
+
+    async def _list_extractions(self) -> dict[str, Any]:
+        reader = self._require_reader()
+        return {"extractions": reader.list_extractions()}
+
+    def delete_extraction(self, extraction_id: Any) -> dict[str, Any]:
+        return self._call(self._delete_extraction(extraction_id))
+
+    async def _delete_extraction(self, extraction_id: Any) -> dict[str, Any]:
+        result = self._require_reader().delete_extraction(extraction_id)
+        return {"deleted": result["deleted"], "reader": self._reader_state_payload()}
+
+    def send_extraction(
+        self, extraction_id: Any, mode: Any = "explain", question: Any = None
+    ) -> dict[str, Any]:
+        if not isinstance(mode, str):
+            raise InvalidInputError("Reader mode must be text.")
+        if question is not None and not isinstance(question, str):
+            raise InvalidInputError("Question must be text.")
+        return self._call(self._start_extraction_turn(extraction_id, mode, question))
+
+    async def _start_extraction_turn(
+        self, extraction_id: Any, mode: str, question: str | None
+    ) -> dict[str, Any]:
+        try:
+            normalized = normalize_reader_mode(mode)
+        except ValueError as exc:
+            raise InvalidInputError(str(exc)) from exc
+        if normalized == "ask" and (question is None or not question.strip()):
+            raise InvalidInputError("Enter a question about this page.")
+        record = self._require_reader().require_extraction(extraction_id)
+        content = record.markdown.strip()
+        if not content:
+            raise InvalidInputError(
+                "Run OCR or type extracted text before sending this page to the model."
+            )
+        if normalized == "ask" and question is not None:
+            content = f"{content}\n\n---\n\nUser question about this page:\n{question.strip()}"
+        source = MessageSource(
+            kind=f"extraction:{normalized}",
+            label=record.source_label,
+            extraction_id=record.id,
+        )
+        return await self._start_turn(content, source=source)
 
     def cancel_turn(self) -> dict[str, Any]:
         return self._call(self._cancel_turn())
@@ -349,7 +540,9 @@ class DesktopRuntime:
         task.cancel()
         return {"cancelled": True}
 
-    async def _run_turn(self, text: str, turn_id: str) -> None:
+    async def _run_turn(
+        self, text: str, turn_id: str, *, source: MessageSource | None = None
+    ) -> None:
         service = self._require_service()
         loop = asyncio.get_running_loop()
         pending: list[str] = []
@@ -368,7 +561,7 @@ class DesktopRuntime:
             self._emit({"type": "text_delta", "turn_id": turn_id, "text": chunk})
 
         try:
-            async for delta in service.stream_reply(text):
+            async for delta in service.stream_reply(text, source=source):
                 if not delta:
                     continue
                 had_text = True

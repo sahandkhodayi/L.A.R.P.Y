@@ -20,6 +20,7 @@ const els = {
   input: $("input"),
   btnCapture: $("btn-capture"),
   btnAttach: $("btn-attach"),
+  btnReader: $("btn-reader"),
   btnThink: $("btn-think"),
   btnSend: $("btn-send"),
   composerModel: $("composer-model"),
@@ -52,6 +53,28 @@ const els = {
   settingsVersion: $("settings-version"),
   settingsChangeModel: $("settings-change-model"),
   settingsSave: $("settings-save"),
+  readerModal: $("reader-modal"),
+  readerHistory: $("reader-history"),
+  readerCapabilities: $("reader-capabilities"),
+  readerCaptureRegion: $("reader-capture-region"),
+  readerCaptureFull: $("reader-capture-full"),
+  readerImportFile: $("reader-import-file"),
+  readerDrop: $("reader-drop"),
+  readerEmpty: $("reader-empty"),
+  readerPreviewWrap: $("reader-preview-wrap"),
+  readerImage: $("reader-image"),
+  readerStatus: $("reader-status"),
+  readerEditorWrap: $("reader-editor-wrap"),
+  readerMeta: $("reader-meta"),
+  readerWarnings: $("reader-warnings"),
+  readerMarkdown: $("reader-markdown"),
+  readerPreview: $("reader-preview"),
+  readerSendRow: $("reader-send-row"),
+  readerMode: $("reader-mode"),
+  readerQuestion: $("reader-question"),
+  readerOcr: $("reader-ocr"),
+  readerSave: $("reader-save"),
+  readerSend: $("reader-send"),
 };
 
 const state = {
@@ -88,6 +111,16 @@ const state = {
   pendingRenameId: null,
   pendingDeleteId: null,
   toastTimer: null,
+  reader: {
+    open: false,
+    busy: false,
+    extraction: null,
+    extractions: [],
+    capabilities: {
+      capture: null,
+      ocr: { available: false, engine: null, version: null, reason: "" },
+    },
+  },
 };
 
 let localKeyCounter = 0;
@@ -123,6 +156,7 @@ function normalizeStoredMessages(messages) {
     role: message.role,
     content: String(message.content ?? ""),
     created_at: message.created_at ?? null,
+    source: message.source ?? null,
     streaming: false,
     thinking: false,
     status: "",
@@ -176,6 +210,7 @@ function closeModal(modal) {
   modal.classList.add("hidden");
   if (modal.id === "rename-modal") state.pendingRenameId = null;
   if (modal.id === "delete-modal") state.pendingDeleteId = null;
+  if (modal.id === "reader-modal") state.reader.open = false;
 }
 
 function closeAllModals() {
@@ -216,6 +251,7 @@ function applyBootstrap(data) {
   state.cancelRequested = false;
   state.liveAssistantKey = null;
   applyPreferencesPayload(data.ui || {});
+  applyReaderState(data.reader || {});
   if (data.startup_error) {
     state.notices.push({
       key: nextKey(),
@@ -348,6 +384,16 @@ function buildMessageElement(message) {
   role.className = "msg-role";
   role.textContent = message.role === "user" ? "You" : "L.A.R.P.Y.";
   meta.appendChild(role);
+
+  if (message.source && message.source.label) {
+    const badge = document.createElement("span");
+    badge.className = "msg-source-badge";
+    const kind = String(message.source.kind || "extraction");
+    const mode = kind.includes(":") ? kind.split(":")[1].replaceAll("_", " ") : "page";
+    badge.textContent = `Reader · ${mode}`;
+    badge.title = message.source.label;
+    meta.appendChild(badge);
+  }
 
   const time = document.createElement("span");
   time.className = "msg-time";
@@ -768,6 +814,16 @@ function handleBackendEvent(rawEvent) {
     case "turn_error":
       handleTurnStopped(event, "error");
       break;
+    case "reader_ocr_started":
+      if (state.reader.open) {
+        setReaderStatus("Local OCR started (CPU)…");
+      }
+      break;
+    case "reader_ocr_error":
+      if (state.reader.open) {
+        setReaderStatus(`OCR failed: ${event.message || "unknown error"}`, true);
+      }
+      break;
     default:
       break;
   }
@@ -860,6 +916,481 @@ async function toggleAlwaysOnTop() {
   }
 }
 
+function extractionFromResult(data) {
+  if (!data || typeof data !== "object") return null;
+  if (data.extraction && typeof data.extraction === "object") return data.extraction;
+  if ("id" in data && "capture_id" in data) return data;
+  return null;
+}
+
+function applyReaderState(reader) {
+  if (!reader || typeof reader !== "object") return;
+  if ("capture" in reader) state.reader.capabilities.capture = reader.capture || null;
+  if (reader.ocr && typeof reader.ocr === "object") {
+    state.reader.capabilities.ocr = { ...state.reader.capabilities.ocr, ...reader.ocr };
+  }
+  if (Array.isArray(reader.extractions)) state.reader.extractions = reader.extractions;
+  renderReaderCapabilities();
+  renderReaderHistory();
+}
+
+function renderReaderCapabilities() {
+  if (!els.readerCapabilities) return;
+  const capture = state.reader.capabilities.capture;
+  const ocr = state.reader.capabilities.ocr || {};
+  const parts = [];
+  if (!capture) {
+    parts.push("Reader backend unavailable.");
+  } else {
+    if (capture.region) parts.push("Region capture ready.");
+    else if (capture.fullscreen) parts.push("Full-screen capture ready.");
+    else parts.push("Screen capture unavailable here; import an image file, drop, or paste.");
+  }
+  if (ocr.available) {
+    parts.push(`Local OCR ready: ${ocr.engine || "OCR"}${ocr.version ? ` ${ocr.version}` : ""} (CPU only).`);
+  } else {
+    parts.push(`Local OCR unavailable: ${ocr.reason || "install the OCR extra."}`);
+  }
+  els.readerCapabilities.textContent = parts.join(" ");
+  els.readerCapabilities.classList.toggle("warn", !ocr.available || !capture);
+}
+
+function renderReaderHistory() {
+  if (!els.readerHistory) return;
+  els.readerHistory.replaceChildren();
+  const currentId = state.reader.extraction ? state.reader.extraction.id : null;
+  if (!state.reader.extractions.length) {
+    const empty = document.createElement("div");
+    empty.className = "reader-hint";
+    empty.textContent = "No pages yet.";
+    els.readerHistory.appendChild(empty);
+    return;
+  }
+  for (const item of state.reader.extractions) {
+    const row = document.createElement("div");
+    row.className = "reader-history-item" + (item.id === currentId ? " active" : "");
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "reader-history-open";
+    open.textContent = item.source_label || `Page #${item.id}`;
+    open.title = item.preview || item.source_label || "";
+    open.addEventListener("click", () => loadReaderExtraction(item.id));
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "reader-history-delete";
+    del.textContent = "×";
+    del.title = "Delete saved page";
+    del.setAttribute("aria-label", `Delete saved page ${item.id}`);
+    del.addEventListener("click", () => deleteReaderExtraction(item.id));
+    row.append(open, del);
+    els.readerHistory.appendChild(row);
+  }
+}
+
+function setReaderStatus(message, isError = false) {
+  if (!els.readerStatus) return;
+  if (!message) {
+    els.readerStatus.textContent = "";
+    els.readerStatus.classList.add("hidden");
+    return;
+  }
+  els.readerStatus.textContent = String(message);
+  els.readerStatus.classList.toggle("error", Boolean(isError));
+  els.readerStatus.classList.remove("hidden");
+}
+
+function updateReaderControls() {
+  if (!els.readerModal) return;
+  const busy = Boolean(state.reader.busy);
+  const capture = state.reader.capabilities.capture;
+  const ocr = state.reader.capabilities.ocr || {};
+  const ex = state.reader.extraction;
+  els.readerCaptureRegion.disabled = busy || !capture || !capture.region;
+  els.readerCaptureFull.disabled = busy || !capture || !capture.fullscreen;
+  els.readerImportFile.disabled = busy || !capture;
+  els.readerOcr.disabled = busy || !ex;
+  els.readerSave.disabled = busy || !ex;
+  els.readerSend.disabled = busy || !ex || !els.readerMarkdown.value.trim();
+  els.readerMode.disabled = busy || !ex;
+  els.readerQuestion.disabled = busy || !ex;
+  els.readerDrop.classList.toggle("disabled", busy);
+  if (!ocr.available) els.readerOcr.title = ocr.reason || "Local OCR not installed";
+  else els.readerOcr.title = "Run local CPU OCR on the previewed image";
+}
+
+function setReaderBusy(busy, message, isError = false) {
+  state.reader.busy = Boolean(busy);
+  if (message !== undefined) setReaderStatus(message, isError);
+  updateReaderControls();
+}
+
+function renderReaderPreview() {
+  if (!els.readerPreview) return;
+  els.readerPreview.innerHTML = renderMarkdown(els.readerMarkdown.value || "");
+}
+
+function renderReader() {
+  if (!els.readerModal) return;
+  renderReaderCapabilities();
+  const ex = state.reader.extraction;
+  if (!ex) {
+    els.readerEmpty.classList.remove("hidden");
+    els.readerPreviewWrap.classList.add("hidden");
+    els.readerEditorWrap.classList.add("hidden");
+    els.readerSendRow.classList.add("hidden");
+    renderReaderHistory();
+    updateReaderControls();
+    return;
+  }
+  els.readerEmpty.classList.add("hidden");
+  if (ex.image_data_url) {
+    els.readerImage.src = ex.image_data_url;
+    els.readerPreviewWrap.classList.remove("hidden");
+  } else {
+    els.readerImage.removeAttribute("src");
+    els.readerPreviewWrap.classList.add("hidden");
+  }
+  els.readerEditorWrap.classList.remove("hidden");
+  els.readerSendRow.classList.remove("hidden");
+  const engineText = ex.ocr_engine
+    ? `OCR: ${ex.ocr_engine}${ex.ocr_version ? ` ${ex.ocr_version}` : ""}`
+    : "OCR not run yet";
+  els.readerMeta.textContent = `${ex.source_label || "Page"} · ${ex.status || "captured"} · ${engineText}`;
+  const warnings = Array.isArray(ex.warnings) ? ex.warnings : [];
+  els.readerWarnings.replaceChildren();
+  if (warnings.length) {
+    els.readerWarnings.classList.remove("hidden");
+    for (const warning of warnings) {
+      const line = document.createElement("div");
+      line.textContent = `⚠ ${warning.message}${warning.snippet ? ` (${warning.snippet})` : ""}`;
+      els.readerWarnings.appendChild(line);
+    }
+  } else {
+    els.readerWarnings.classList.add("hidden");
+  }
+  renderReaderPreview();
+  renderReaderHistory();
+  updateReaderControls();
+}
+
+function setReaderExtraction(extraction, { preserveEditor = false } = {}) {
+  const previousId = state.reader.extraction ? state.reader.extraction.id : null;
+  state.reader.extraction = extraction || null;
+  if (extraction && !(preserveEditor && previousId === extraction.id)) {
+    els.readerMarkdown.value = extraction.markdown || "";
+  }
+  renderReader();
+}
+
+async function openReader() {
+  openModal(els.readerModal);
+  state.reader.open = true;
+  renderReader();
+  try {
+    const reader = await apiCall("reader_state");
+    applyReaderState(reader);
+    renderReader();
+  } catch (error) {
+    setReaderStatus(`Could not load Reader state: ${error.message}`, true);
+  }
+  if (els.readerMarkdown && state.reader.extraction) els.readerMarkdown.focus();
+}
+
+function handleReaderCaptureResult(data, message) {
+  if (data && data.reader) applyReaderState(data.reader);
+  if (data && data.cancelled) {
+    setReaderStatus("Action cancelled.");
+    return;
+  }
+  const extraction = extractionFromResult(data);
+  if (!extraction) {
+    setReaderStatus("No page was captured or imported.", true);
+    return;
+  }
+  setReaderExtraction(extraction);
+  setReaderStatus(message);
+}
+
+async function readerCapture(kind) {
+  if (state.reader.busy) return;
+  setReaderBusy(true, kind === "region" ? "Select a region on screen…" : "Capturing the screen…");
+  try {
+    const data =
+      kind === "region"
+        ? await apiCall("reader_capture_page", true)
+        : await apiCall("reader_capture_fullscreen");
+    state.reader.busy = false;
+    handleReaderCaptureResult(
+      data,
+      "Preview ready locally. Nothing has been uploaded — run OCR or edit the text before sending.",
+    );
+  } catch (error) {
+    state.reader.busy = false;
+    setReaderStatus(`Capture failed: ${error.message}`, true);
+  } finally {
+    state.reader.busy = false;
+    updateReaderControls();
+  }
+}
+
+async function readerImportImageFile() {
+  if (state.reader.busy) return;
+  setReaderBusy(true, "Choose an image file…");
+  try {
+    const data = await apiCall("reader_import_image_file");
+    state.reader.busy = false;
+    if (data && data.cancelled) {
+      setReaderStatus("Import cancelled.");
+      return;
+    }
+    handleReaderCaptureResult(
+      data,
+      "Image imported locally. Preview it before running OCR or sending.",
+    );
+  } catch (error) {
+    state.reader.busy = false;
+    setReaderStatus(`Import failed: ${error.message}`, true);
+  } finally {
+    state.reader.busy = false;
+    updateReaderControls();
+  }
+}
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("Could not read the selected image."));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function readerImportFileObject(file, sourceKind) {
+  if (!file || !file.type || !file.type.startsWith("image/")) {
+    setReaderStatus("That file is not a supported image (use PNG, JPEG, WEBP, or BMP).", true);
+    return;
+  }
+  if (state.reader.busy) return;
+  setReaderBusy(true, sourceKind === "clipboard" ? "Importing clipboard image…" : "Importing image…");
+  try {
+    const dataUrl = await readFileAsDataUrl(file);
+    const data = await apiCall(
+      "reader_import_image_data_url",
+      dataUrl,
+      sourceKind === "clipboard" ? null : file.name || null,
+      sourceKind,
+    );
+    state.reader.busy = false;
+    handleReaderCaptureResult(
+      data,
+      sourceKind === "clipboard"
+        ? "Clipboard image imported locally. Preview it before OCR or sending."
+        : "Image imported locally. Preview it before OCR or sending.",
+    );
+  } catch (error) {
+    state.reader.busy = false;
+    setReaderStatus(`Import failed: ${error.message}`, true);
+  } finally {
+    state.reader.busy = false;
+    updateReaderControls();
+  }
+}
+
+async function runReaderOcr() {
+  const ex = state.reader.extraction;
+  if (!ex || state.reader.busy) return;
+  const ocr = state.reader.capabilities.ocr || {};
+  if (!ocr.available) {
+    setReaderStatus(`Local OCR is unavailable: ${ocr.reason || "install the OCR extra."}`, true);
+    return;
+  }
+  setReaderBusy(true, "Running local CPU OCR (text + LaTeX). This can take a little while…");
+  try {
+    const markdown = els.readerMarkdown.value;
+    if (markdown !== (ex.markdown || "")) {
+      await apiCall("reader_update_markdown", ex.id, markdown);
+    }
+    const data = await apiCall("reader_run_ocr", ex.id);
+    if (data && data.reader) applyReaderState(data.reader);
+    const extraction = extractionFromResult(data);
+    state.reader.busy = false;
+    if (extraction) setReaderExtraction(extraction);
+    setReaderStatus(
+      "OCR complete. Review uncertain symbols and edit the text or LaTeX before sending.",
+    );
+  } catch (error) {
+    state.reader.busy = false;
+    setReaderStatus(`OCR failed: ${error.message}`, true);
+  } finally {
+    state.reader.busy = false;
+    updateReaderControls();
+  }
+}
+
+async function saveReaderPage() {
+  const ex = state.reader.extraction;
+  if (!ex || state.reader.busy) return false;
+  setReaderBusy(true, "Saving page locally…");
+  try {
+    const data = await apiCall("reader_save_extraction", ex.id, els.readerMarkdown.value);
+    if (data && data.reader) applyReaderState(data.reader);
+    const extraction = extractionFromResult(data);
+    state.reader.busy = false;
+    if (extraction) setReaderExtraction(extraction, { preserveEditor: true });
+    setReaderStatus("Page text, warnings, and image saved locally.");
+    showToast("Page saved locally.");
+    return true;
+  } catch (error) {
+    state.reader.busy = false;
+    setReaderStatus(`Save failed: ${error.message}`, true);
+    return false;
+  } finally {
+    state.reader.busy = false;
+    updateReaderControls();
+  }
+}
+
+async function loadReaderExtraction(id) {
+  if (state.reader.busy) return;
+  setReaderBusy(true, `Opening saved page #${id}…`);
+  try {
+    const extraction = await apiCall("reader_get_extraction", id);
+    state.reader.busy = false;
+    if (extraction) {
+      setReaderExtraction(extraction);
+      setReaderStatus(`Reopened saved page #${id}.`);
+    }
+  } catch (error) {
+    state.reader.busy = false;
+    setReaderStatus(`Could not open page: ${error.message}`, true);
+  } finally {
+    state.reader.busy = false;
+    updateReaderControls();
+  }
+}
+
+async function deleteReaderExtraction(id) {
+  if (state.reader.busy) return;
+  const confirmed = window.confirm(
+    `Delete saved page #${id} and its local image? This cannot be undone.`,
+  );
+  if (!confirmed) return;
+  setReaderBusy(true, `Deleting saved page #${id}…`);
+  try {
+    const result = await apiCall("reader_delete_extraction", id);
+    if (result && result.reader) applyReaderState(result.reader);
+    if (state.reader.extraction && state.reader.extraction.id === id) {
+      setReaderExtraction(null);
+    }
+    state.reader.busy = false;
+    setReaderStatus(`Deleted saved page #${id}.`);
+    showToast("Saved page deleted.");
+  } catch (error) {
+    state.reader.busy = false;
+    setReaderStatus(`Delete failed: ${error.message}`, true);
+  } finally {
+    state.reader.busy = false;
+    updateReaderControls();
+  }
+}
+
+async function sendReaderToChat() {
+  const ex = state.reader.extraction;
+  if (!ex) return;
+  if (!state.ready || state.streaming) {
+    setReaderStatus("Stop the current reply before sending a page.", true);
+    return;
+  }
+  if (state.reader.busy) return;
+  const markdown = els.readerMarkdown.value.trim();
+  const mode = els.readerMode.value || "explain";
+  const question = els.readerQuestion.value.trim();
+  if (!markdown) {
+    setReaderStatus("Run OCR or type extracted text before sending.", true);
+    return;
+  }
+  if (mode === "ask" && !question) {
+    setReaderStatus("Ask mode needs a question about this page.", true);
+    els.readerQuestion.focus();
+    return;
+  }
+  setReaderBusy(true, "Preparing page context for the conversation…");
+  try {
+    const updated = await apiCall("reader_update_markdown", ex.id, markdown);
+    if (updated && updated.reader) applyReaderState(updated.reader);
+    const updatedEx = extractionFromResult(updated);
+    if (updatedEx) state.reader.extraction = updatedEx;
+  } catch (error) {
+    state.reader.busy = false;
+    setReaderStatus(`Could not update page text: ${error.message}`, true);
+    return;
+  }
+  state.reader.busy = false;
+  updateReaderControls();
+  closeModal(els.readerModal);
+  state.reader.open = false;
+
+  const userContent =
+    mode === "ask"
+      ? `${markdown}\n\n---\n\nUser question about this page:\n${question}`
+      : markdown;
+  const userMessage = {
+    key: nextKey(),
+    id: null,
+    role: "user",
+    content: userContent,
+    created_at: new Date().toISOString(),
+    source: { kind: `extraction:${mode}`, label: ex.source_label, extraction_id: ex.id },
+    streaming: false,
+    thinking: false,
+    status: "",
+    statusClass: "",
+  };
+  const assistantMessage = {
+    key: nextKey(),
+    id: null,
+    role: "assistant",
+    content: "",
+    created_at: null,
+    streaming: true,
+    thinking: true,
+    status: "Thinking…",
+    statusClass: "",
+  };
+  state.messages.push(userMessage, assistantMessage);
+  state.streaming = true;
+  state.cancelRequested = false;
+  state.activeTurnId = null;
+  state.streamStatusText = "Thinking…";
+  state.liveAssistantKey = assistantMessage.key;
+  renderMessages(true);
+  renderComposerState();
+  try {
+    const result = await apiCall(
+      "reader_send_extraction",
+      ex.id,
+      mode,
+      mode === "ask" ? question : null,
+    );
+    if (state.streaming && result && result.turn_id) {
+      state.activeTurnId = result.turn_id;
+    }
+  } catch (error) {
+    state.streaming = false;
+    state.cancelRequested = false;
+    state.liveAssistantKey = null;
+    state.messages = state.messages.filter(
+      (message) => message.key !== userMessage.key && message.key !== assistantMessage.key,
+    );
+    state.notices.push({ key: nextKey(), text: `Error: ${error.message}`, error: true });
+    renderAll(true);
+    openModal(els.readerModal);
+    state.reader.open = true;
+    renderReader();
+    setReaderStatus(`Could not send page: ${error.message}`, true);
+  }
+}
+
 function bindEvents() {
   els.btnNewChat.addEventListener("click", () => {
     newConversation();
@@ -876,8 +1407,95 @@ function bindEvents() {
     closeModal(els.settingsModal);
     openModelModal();
   });
+  els.btnReader.addEventListener("click", () => {
+    openReader();
+  });
   els.btnCapture.addEventListener("click", () => {
-    showToast("Screen capture is coming in a future milestone (local OCR, no image upload).");
+    openReader();
+  });
+  els.btnAttach.addEventListener("click", () => {
+    openReader();
+  });
+  els.readerCaptureRegion.addEventListener("click", () => {
+    readerCapture("region");
+  });
+  els.readerCaptureFull.addEventListener("click", () => {
+    readerCapture("fullscreen");
+  });
+  els.readerImportFile.addEventListener("click", () => {
+    readerImportImageFile();
+  });
+  els.readerDrop.addEventListener("click", () => {
+    readerImportImageFile();
+  });
+  els.readerDrop.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      readerImportImageFile();
+    }
+  });
+  els.readerDrop.addEventListener("dragover", (event) => {
+    event.preventDefault();
+    els.readerDrop.classList.add("dragover");
+  });
+  els.readerDrop.addEventListener("dragleave", () => {
+    els.readerDrop.classList.remove("dragover");
+  });
+  els.readerDrop.addEventListener("drop", (event) => {
+    event.preventDefault();
+    els.readerDrop.classList.remove("dragover");
+    const files = event.dataTransfer ? event.dataTransfer.files : null;
+    if (files && files.length) {
+      readerImportFileObject(files[0], "image_file");
+    }
+  });
+  document.addEventListener("paste", (event) => {
+    if (!state.reader.open || state.reader.busy) return;
+    const data = event.clipboardData;
+    if (!data || !data.items) return;
+    for (const item of Array.from(data.items)) {
+      if (item.type && item.type.startsWith("image/")) {
+        const file = item.getAsFile();
+        if (file) {
+          event.preventDefault();
+          readerImportFileObject(file, "clipboard");
+          break;
+        }
+      }
+    }
+  });
+  els.readerOcr.addEventListener("click", () => {
+    runReaderOcr();
+  });
+  els.readerSave.addEventListener("click", () => {
+    saveReaderPage();
+  });
+  els.readerSend.addEventListener("click", () => {
+    sendReaderToChat();
+  });
+  els.readerMarkdown.addEventListener("input", () => {
+    if (state.reader.extraction) {
+      state.reader.extraction.markdown = els.readerMarkdown.value;
+    }
+    renderReaderPreview();
+    updateReaderControls();
+  });
+  els.readerMode.addEventListener("change", () => {
+    if (els.readerMode.value === "ask") {
+      els.readerQuestion.placeholder = "Type your question about this page";
+      els.readerQuestion.focus();
+    } else {
+      els.readerQuestion.placeholder = "Question about the page (Ask mode)";
+    }
+  });
+  els.readerPreview.addEventListener("click", (event) => {
+    const link = event.target.closest("a[data-external-link]");
+    if (!link) return;
+    event.preventDefault();
+    const href = link.getAttribute("href") || "";
+    apiCall("open_external", href).catch((error) => {
+      showToast(error.message || "Could not open link.", true);
+    });
   });
   els.btnThink.addEventListener("click", () => {
     if (!state.capabilities.supports_reasoning) return;

@@ -32,6 +32,9 @@
           <button id="btn-new-chat" class="new-chat" type="button" title="New chat (Ctrl+N)">
             <span class="plus">+</span><span>New chat</span>
           </button>
+          <button id="btn-reader" class="new-chat reader-open" type="button" title="Open Reader: capture, OCR, and study pages">
+            <span class="plus">▣</span><span>Reader · Capture &amp; OCR</span>
+          </button>
           <div class="sidebar-section-label">RECENT</div>
           <div id="conversation-list" class="conversation-list" role="list"></div>
           <div class="sidebar-footer">
@@ -80,8 +83,8 @@
               ></textarea>
               <div class="composer-row">
                 <div class="composer-left">
-                  <button id="btn-capture" class="tool-btn" type="button" title="Screen capture (coming soon)" aria-label="Screen capture (coming soon)">▣ Capture</button>
-                  <button id="btn-attach" class="tool-btn" type="button" disabled title="Attachments coming soon" aria-label="Attachments coming soon">⊕ Attach</button>
+                  <button id="btn-capture" class="tool-btn" type="button" title="Open Reader: capture or import a page" aria-label="Open Reader capture">▣ Reader</button>
+                  <button id="btn-attach" class="tool-btn" type="button" title="Import an image into Reader" aria-label="Import image into Reader">⊕ Image</button>
                   <button id="btn-think" class="tool-btn toggle" type="button" disabled aria-pressed="false" title="Reasoning is not supported by the active model/provider">◇ Think</button>
                 </div>
                 <div class="composer-right">
@@ -213,6 +216,68 @@
             <button type="button" class="btn-secondary" data-close-modal="settings-modal">Close</button>
             <button id="settings-save" type="button" class="btn-primary">Save preferences</button>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Reader: capture/import -> local preview -> CPU OCR -> editable LaTeX -> save/send -->
+    <div id="reader-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="reader-title">
+      <div class="modal reader-modal">
+        <div class="modal-header">
+          <span id="reader-title" class="modal-title">Reader — capture, OCR &amp; math</span>
+          <button class="icon-btn modal-close" data-close-modal="reader-modal" type="button" aria-label="Close">×</button>
+        </div>
+        <div class="reader-layout">
+          <aside class="reader-side">
+            <div class="reader-section-title">PAGE SOURCE</div>
+            <button id="reader-capture-region" class="btn-secondary reader-action" type="button">▣ Capture region</button>
+            <button id="reader-capture-full" class="btn-secondary reader-action" type="button">▤ Capture full screen</button>
+            <button id="reader-import-file" class="btn-secondary reader-action" type="button">⊕ Import image file</button>
+            <div id="reader-drop" class="reader-drop" tabindex="0" title="Drop an image here, or paste from the clipboard while Reader is open">
+              Drop image here · Ctrl+V paste
+            </div>
+            <div id="reader-capabilities" class="reader-hint"></div>
+            <div class="reader-section-title">SAVED PAGES</div>
+            <div id="reader-history" class="reader-history"></div>
+          </aside>
+          <section class="reader-main">
+            <div id="reader-empty" class="reader-empty">
+              Capture or import a page to preview it locally. Nothing is uploaded until you press <strong>Send to model</strong>.
+            </div>
+            <div id="reader-preview-wrap" class="reader-preview-wrap hidden">
+              <img id="reader-image" alt="Local preview of the captured or imported page" />
+            </div>
+            <div id="reader-status" class="reader-status hidden" role="status"></div>
+            <div id="reader-editor-wrap" class="reader-editor-wrap hidden">
+              <div class="reader-toolbar">
+                <button id="reader-ocr" class="btn-primary" type="button">Extract text &amp; math</button>
+                <button id="reader-save" class="btn-secondary" type="button">Save page locally</button>
+                <span id="reader-meta" class="reader-meta"></span>
+              </div>
+              <div id="reader-warnings" class="reader-warnings hidden"></div>
+              <div class="reader-panes">
+                <label class="reader-pane-label" for="reader-markdown">EXTRACTED TEXT / LATEX (editable)
+                  <textarea id="reader-markdown" spellcheck="false" placeholder="OCR text and LaTeX appear here. You can type or correct it manually."></textarea>
+                </label>
+                <div class="reader-rendered">
+                  <div class="reader-pane-label">READABLE PREVIEW</div>
+                  <div id="reader-preview" class="markdown-body"></div>
+                </div>
+              </div>
+            </div>
+            <div id="reader-send-row" class="reader-send-row hidden">
+              <select id="reader-mode" class="text-input reader-mode" aria-label="Study mode">
+                <option value="explain">Explain</option>
+                <option value="math_tutor">Math Tutor</option>
+                <option value="solve">Solve</option>
+                <option value="notes">Notes</option>
+                <option value="quiz">Quiz</option>
+                <option value="ask">Ask</option>
+              </select>
+              <input id="reader-question" class="text-input reader-question" type="text" maxlength="2000" autocomplete="off" placeholder="Question about the page (Ask mode)" />
+              <button id="reader-send" class="btn-primary" type="button">Send to model</button>
+            </div>
+          </section>
         </div>
       </div>
     </div>

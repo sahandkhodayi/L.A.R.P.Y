@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numbers
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
@@ -53,11 +54,15 @@ class ExtractionBlock:
             except (TypeError, ValueError):
                 bbox = None
         line_raw = payload.get("line_number")
-        line_number = int(line_raw) if isinstance(line_raw, (int, float)) else None
+        line_number = (
+            int(line_raw)
+            if isinstance(line_raw, numbers.Integral) and not isinstance(line_raw, bool)
+            else None
+        )
         confidence_raw = payload.get("confidence")
         confidence = (
             float(confidence_raw)
-            if isinstance(confidence_raw, (int, float)) and not isinstance(confidence_raw, bool)
+            if isinstance(confidence_raw, numbers.Real) and not isinstance(confidence_raw, bool)
             else None
         )
         return cls(
@@ -97,7 +102,7 @@ class ExtractionWarning:
         confidence_raw = payload.get("confidence")
         confidence = (
             float(confidence_raw)
-            if isinstance(confidence_raw, (int, float)) and not isinstance(confidence_raw, bool)
+            if isinstance(confidence_raw, numbers.Real) and not isinstance(confidence_raw, bool)
             else None
         )
         order_raw = payload.get("order")
@@ -105,8 +110,12 @@ class ExtractionWarning:
         return cls(
             kind=str(payload.get("kind", "warning")),
             message=str(payload.get("message", "")),
-            order=int(order_raw) if isinstance(order_raw, (int, float)) else None,
-            line_number=int(line_raw) if isinstance(line_raw, (int, float)) else None,
+            order=int(order_raw)
+            if isinstance(order_raw, numbers.Integral) and not isinstance(order_raw, bool)
+            else None,
+            line_number=int(line_raw)
+            if isinstance(line_raw, numbers.Integral) and not isinstance(line_raw, bool)
+            else None,
             confidence=confidence,
             snippet=str(payload.get("snippet", "")),
         )

@@ -66,6 +66,18 @@ def test_bridge_exposes_only_intended_public_methods() -> None:
         "send_message",
         "cancel_generation",
         "open_external",
+        "reader_state",
+        "reader_capture_page",
+        "reader_capture_fullscreen",
+        "reader_import_image_file",
+        "reader_import_image_data_url",
+        "reader_run_ocr",
+        "reader_update_markdown",
+        "reader_save_extraction",
+        "reader_get_extraction",
+        "reader_list_extractions",
+        "reader_delete_extraction",
+        "reader_send_extraction",
         "save_preferences",
         "window_minimize",
         "window_close",
@@ -463,6 +475,9 @@ def test_desktop_assets_are_local_and_referenced_files_exist() -> None:
     assert 'id="btn-stop"' in html
     assert 'id="conversation-list"' in html
     assert 'id="settings-modal"' in html
+    assert 'id="reader-modal"' in html
+    assert 'id="reader-markdown"' in html
+    assert 'id="reader-mode"' in html
 
     import re
 
@@ -489,6 +504,11 @@ def test_desktop_assets_are_local_and_referenced_files_exist() -> None:
         "cancel_generation",
         "save_preferences",
         "window_toggle_on_top",
+        "reader_state",
+        "reader_capture_page",
+        "reader_run_ocr",
+        "reader_save_extraction",
+        "reader_send_extraction",
     ):
         assert f'"{method}"' in app_js
 
