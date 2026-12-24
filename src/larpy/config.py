@@ -54,14 +54,23 @@ def _validate_provider(value: str) -> str:
 
 
 def _is_loopback_host(hostname: str) -> bool:
-    """Return True only for explicitly supported loopback hosts."""
+    """Return True only for explicitly supported loopback hosts.
+
+    ``ipaddress.ip_address(...).is_loopback`` treats IPv4-mapped IPv6
+    addresses such as ``::ffff:127.0.0.1`` as loopback on some Python versions
+    (notably 3.11). Those are *not* the explicit loopback forms this policy
+    permits, so only accept true IPv4 127.0.0.0/8 addresses and ``::1``.
+    """
     host = hostname.lower()
     if host in _LOOPBACK_HOSTNAMES:
         return True
     try:
-        return ipaddress.ip_address(host).is_loopback
+        address = ipaddress.ip_address(host)
     except ValueError:
         return False
+    if isinstance(address, ipaddress.IPv4Address):
+        return address in ipaddress.IPv4Network("127.0.0.0/8")
+    return address == ipaddress.IPv6Address("::1")
 
 
 def validate_base_url(value: str) -> str:

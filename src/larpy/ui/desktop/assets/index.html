@@ -3,66 +3,76 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; media-src 'self' blob: data:; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
-    <title>L.A.R.P.Y.</title>
+    <title>L.A.R.P.Y. — Personal AI Companion</title>
+    <link rel="icon" type="image/png" href="app-icon.png" />
+    <meta name="theme-color" content="#070b0f" />
     <link rel="stylesheet" href="vendor/katex/katex.min.css" />
     <link rel="stylesheet" href="vendor/highlight/github-dark.min.css" />
+    <link rel="stylesheet" href="theme.css" />
+    <link rel="stylesheet" href="mascot.css" />
     <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="voice.css" />
   </head>
   <body>
-    <div id="app">
-      <header id="titlebar">
-        <div class="brand" aria-label="L.A.R.P.Y.">
-          <span class="brand-orb" aria-hidden="true"></span>
-          <span class="brand-name">L.A.R.P.Y.</span>
-          <span class="brand-tag">personal intelligence</span>
+    <div id="app" class="app" data-view="home">
+      <header id="titlebar" class="titlebar">
+        <div class="titlebar-left">
+          <button id="btn-sidebar" class="icon-btn sidebar-toggle" type="button" title="Toggle sidebar" aria-label="Toggle sidebar"></button>
+          <div class="brand" aria-label="L.A.R.P.Y.">
+            <span id="brand-mascot" class="brand-mark mascot" data-state="idle" aria-hidden="true"></span>
+            <span class="brand-copy">
+              <span class="brand-name">L.A.R.P.Y.</span>
+              <span class="brand-tag">desktop companion</span>
+            </span>
+          </div>
         </div>
-        <div class="titlebar-center" id="titlebar-context"></div>
+        <div id="titlebar-context" class="titlebar-context"></div>
         <div class="titlebar-actions">
-          <button id="btn-pin" class="icon-btn" type="button" title="Toggle always on top" aria-label="Toggle always on top" aria-pressed="false">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.8 7.5 13h9L15 10.8V5.5l2-2.5H7l2 2.5z"/></svg>
-          </button>
-          <button id="btn-settings-top" class="icon-btn" type="button" title="Settings" aria-label="Open settings">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>
-          </button>
+          <span id="titlebar-state" class="state-chip" data-state="idle" title="Companion state">
+            <span id="titlebar-state-dot" class="state-dot"></span>
+            <span id="titlebar-state-label">Idle</span>
+          </span>
+          <button id="btn-compact" class="icon-btn" type="button" title="Compact companion mode (Ctrl+Shift+M)" aria-label="Compact companion mode"></button>
+          <button id="btn-pin" class="icon-btn" type="button" title="Toggle always on top" aria-label="Toggle always on top" aria-pressed="false"></button>
+          <button id="btn-settings-top" class="icon-btn" type="button" title="Settings (Ctrl+,)" aria-label="Open settings"></button>
         </div>
       </header>
 
-      <div id="body">
-        <aside id="sidebar" aria-label="Workspace sidebar">
-          <div class="sidebar-brand">
-            <div class="brand-orb large" aria-hidden="true"></div>
-            <div class="sidebar-brand-text">
-              <strong>L.A.R.P.Y.</strong>
-              <span>Personal intelligence</span>
+      <div id="body" class="app-body">
+        <aside id="sidebar" class="sidebar" aria-label="Workspace navigation">
+          <nav class="nav-list" aria-label="Primary">
+            <button class="nav-item active" type="button" data-nav="home">
+              <span class="nav-icon" data-icon="home"></span><span>Home</span>
+            </button>
+            <button class="nav-item" type="button" data-nav="chat">
+              <span class="nav-icon" data-icon="chat"></span><span>Chat</span>
+              <span id="nav-chat-count" class="nav-badge"></span>
+            </button>
+            <button class="nav-item" type="button" data-nav="reader">
+              <span class="nav-icon" data-icon="reader"></span><span>Reader</span>
+            </button>
+            <button class="nav-item" type="button" data-nav="library">
+              <span class="nav-icon" data-icon="library"></span><span>Library</span>
+              <span id="nav-library-count" class="nav-badge"></span>
+            </button>
+          </nav>
+
+          <div class="sidebar-section">
+            <div class="sidebar-section-head">
+              <span class="eyebrow">Conversations</span>
+              <span id="conversation-count" class="section-count"></span>
             </div>
+            <div class="sidebar-search" role="search">
+              <span class="search-icon" data-icon="search"></span>
+              <input id="conversation-search" type="search" placeholder="Search conversations" aria-label="Search conversations" autocomplete="off" spellcheck="false" />
+            </div>
+            <div id="conversation-list" class="conversation-list" role="list"></div>
           </div>
-
-          <div class="sidebar-primary-actions">
-            <button id="btn-new-chat" class="new-chat" type="button" title="New conversation (Ctrl+N)">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-              <span>New conversation</span>
-              <span class="shortcut-chip">Ctrl N</span>
-            </button>
-            <button id="btn-reader" class="reader-open" type="button" title="Open Reader: capture, OCR, and study pages">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 5.5v16"/><path d="M8 7h8M8 11h6"/></svg>
-              <span>Reader · Capture &amp; OCR</span>
-            </button>
-          </div>
-
-          <div class="sidebar-search" role="search">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
-            <input id="conversation-search" type="search" placeholder="Search conversations" aria-label="Search conversations" autocomplete="off" spellcheck="false" />
-          </div>
-
-          <div class="sidebar-section-label">
-            <span>Conversations</span>
-            <span id="conversation-count" class="section-count"></span>
-          </div>
-          <div id="conversation-list" class="conversation-list" role="list"></div>
 
           <div class="sidebar-footer">
             <button id="connection-status" class="connection-pill" type="button" title="Open settings to verify the provider connection">
@@ -74,101 +84,600 @@
                 <span class="eyebrow">Active model</span>
                 <div id="model-indicator" class="model-indicator" title="Active model"></div>
               </div>
-              <button id="btn-settings" class="sidebar-settings" type="button" title="Settings" aria-label="Open settings">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>
-              </button>
+              <button id="btn-settings" class="icon-btn sidebar-settings" type="button" title="Settings" aria-label="Open settings"></button>
             </div>
             <div id="hotkey-indicator" class="hotkey-indicator"></div>
           </div>
         </aside>
+        <div id="sidebar-scrim" class="sidebar-scrim hidden"></div>
 
-        <main id="main">
-          <section id="chat-scroll" class="chat-scroll" aria-live="polite">
-            <div id="empty-state" class="empty-state">
-              <div class="empty-mark" aria-hidden="true"><span class="brand-orb hero"></span></div>
-              <p class="empty-eyebrow">Personal intelligence workstation</p>
-              <h1 class="empty-title">What are we working on?</h1>
-              <p class="empty-sub">
-                Think, study, build, and research with DeepSeek. Capture a textbook page locally with
-                the Reader, or start a conversation below.
-              </p>
-              <div class="suggestion-grid">
-                <button class="suggestion-card" type="button" data-action="open-reader">
-                  <span class="suggestion-icon">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 5.5v16"/><path d="M8 7h8M8 11h6"/></svg>
-                  </span>
-                  <span class="suggestion-copy"><strong>Study a page</strong><small>Capture, OCR text + LaTeX, and send to DeepSeek</small></span>
-                </button>
-                <button class="suggestion-card" type="button" data-prompt="Explain a difficult concept step by step with a clear example.">
-                  <span class="suggestion-icon">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0-4 10.5V17h8v-3.5A6 6 0 0 0 12 3z"/><path d="M9 20h6"/></svg>
-                  </span>
-                  <span class="suggestion-copy"><strong>Explain a concept</strong><small>Structured, accurate explanations with examples</small></span>
-                </button>
-                <button class="suggestion-card" type="button" data-prompt="Help me debug this code and explain the root cause.">
-                  <span class="suggestion-icon">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14"/></svg>
-                  </span>
-                  <span class="suggestion-copy"><strong>Work with code</strong><small>Review, explain, and debug with clear reasoning</small></span>
-                </button>
+        <main id="main" class="main">
+          <!-- Home / Command Center -->
+          <section id="view-home" class="view home-view" data-view="home" aria-label="Home">
+            <div class="home-scroll">
+              <div class="home-hero">
+                <div class="home-mascot-wrap">
+                  <div id="home-mascot" class="mascot mascot-hero" data-state="idle" role="img" aria-label="L.A.R.P.Y. companion"></div>
+                  <div class="home-mascot-caption">
+                    <span id="home-state-label" class="state-label">Idle</span>
+                    <span id="home-state-detail" class="state-detail">Calm and ready</span>
+                  </div>
+                </div>
+                <div class="home-intro">
+                  <p class="eyebrow" id="home-greeting">Welcome back</p>
+                  <h1 class="home-title">What shall we explore?</h1>
+                  <p class="home-sub">Your desktop companion for thinking, studying, and building — with a local Reader, saved knowledge, and optional voice.</p>
+                  <div class="home-status-row">
+                    <span id="home-connection-chip" class="status-chip idle"><span class="status-dot"></span><span id="home-connection-chip-text">Not verified</span></span>
+                    <span id="home-platform-chip" class="status-chip neutral"></span>
+                  </div>
+                </div>
               </div>
-              <div class="empty-hints">
-                <span><span class="kbd">Enter</span> send</span>
-                <span><span class="kbd">Shift</span>+<span class="kbd">Enter</span> newline</span>
-                <span><span class="kbd">Esc</span> stop</span>
-                <span><span class="kbd">Ctrl</span>+<span class="kbd">,</span> settings</span>
+
+              <div class="home-command">
+                <textarea id="home-input" rows="1" placeholder="Ask L.A.R.P.Y. anything…" spellcheck="false" autocomplete="off" aria-label="Ask L.A.R.P.Y."></textarea>
+                <div class="home-command-bar">
+                  <div class="home-command-tools">
+                    <button id="home-mic" class="tool-btn emphasis" type="button" title="Open voice mode (Ctrl+Shift+V)"><span data-icon="mic"></span><span>Talk</span></button>
+                    <button id="home-reader" class="tool-btn" type="button" title="Open Reader"><span data-icon="reader"></span><span>Reader</span></button>
+                    <span class="command-hint"><span class="kbd">Enter</span> send</span>
+                  </div>
+                  <div class="home-command-right">
+                    <span id="home-model-chip" class="model-chip"></span>
+                    <button id="home-send" class="send-btn" type="button" title="Send (Enter)"><span>Send</span><span data-icon="send"></span></button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="home-grid">
+                <section class="home-panel home-actions-panel">
+                  <div class="panel-head">
+                    <h2>Quick actions</h2>
+                    <span class="panel-caption">Start something useful</span>
+                  </div>
+                  <div id="quick-actions" class="quick-actions">
+                    <button class="quick-action" type="button" data-action="focus-command">
+                      <span class="quick-icon" data-icon="sparkles"></span>
+                      <span class="quick-copy"><strong>Ask L.A.R.P.Y.</strong><small>Start a focused conversation</small></span>
+                    </button>
+                    <button class="quick-action" type="button" data-action="open-reader">
+                      <span class="quick-icon" data-icon="book"></span>
+                      <span class="quick-copy"><strong>Read a textbook page</strong><small>Capture, OCR text + LaTeX, study</small></span>
+                    </button>
+                    <button class="quick-action" type="button" data-action="capture-screen">
+                      <span class="quick-icon" data-icon="camera"></span>
+                      <span class="quick-copy"><strong>Capture screen</strong><small>Preview locally, then confirm</small></span>
+                    </button>
+                    <button class="quick-action" type="button" data-prompt="Explain this mathematics concept step by step with a worked example. Concept: ">
+                      <span class="quick-icon" data-icon="math"></span>
+                      <span class="quick-copy"><strong>Explain mathematics</strong><small>Step-by-step with worked examples</small></span>
+                    </button>
+                    <button class="quick-action" type="button" data-prompt="Help me create clear, structured study notes for this topic, with key definitions and a short summary. Topic: ">
+                      <span class="quick-icon" data-icon="notes"></span>
+                      <span class="quick-copy"><strong>Create study notes</strong><small>Structured notes and summaries</small></span>
+                    </button>
+                    <button class="quick-action" type="button" data-action="open-recent">
+                      <span class="quick-icon" data-icon="recent"></span>
+                      <span class="quick-copy"><strong>Open recent work</strong><small>Continue your last conversation</small></span>
+                    </button>
+                  </div>
+                </section>
+
+                <section class="home-panel home-system-panel">
+                  <div class="panel-head">
+                    <h2>System</h2>
+                    <span class="panel-caption">Connection &amp; capabilities</span>
+                  </div>
+                  <div class="system-rows">
+                    <div class="system-row">
+                      <span class="system-key"><span id="home-connection-dot" class="status-dot idle"></span>Connection</span>
+                      <span id="home-connection-text" class="system-value">Not verified</span>
+                      <button id="home-test-connection" class="text-btn" type="button">Test</button>
+                    </div>
+                    <div class="system-row"><span class="system-key">Model</span><code id="home-model" class="system-value"></code></div>
+                    <div class="system-row"><span class="system-key">Provider</span><code id="home-provider" class="system-value"></code></div>
+                    <div class="system-row"><span class="system-key">Platform</span><code id="home-platform" class="system-value"></code></div>
+                    <div class="system-row"><span class="system-key">Voice input</span><span id="home-voice-status" class="system-value">Checking…</span></div>
+                    <div class="system-row"><span class="system-key">Reader OCR</span><span id="home-ocr-status" class="system-value">Checking…</span></div>
+                  </div>
+                </section>
+
+                <section class="home-panel home-recent-panel">
+                  <div class="panel-head">
+                    <h2>Recent work</h2>
+                    <button class="text-btn" type="button" data-nav="chat">View all</button>
+                  </div>
+                  <div id="home-recent-conversations" class="home-recent"></div>
+                </section>
+
+                <section class="home-panel home-reader-panel">
+                  <div class="panel-head">
+                    <h2>Reader</h2>
+                    <span class="panel-caption">Local capture · OCR · LaTeX</span>
+                  </div>
+                  <p class="home-panel-copy">Capture a textbook page or import an image. Review the extracted text and math locally before anything is sent to the model.</p>
+                  <div class="home-reader-actions">
+                    <button class="btn-secondary" type="button" data-action="open-reader">Open Reader</button>
+                    <button class="btn-primary" type="button" data-action="capture-screen">Capture screen</button>
+                  </div>
+                </section>
               </div>
             </div>
-            <div id="message-list" class="message-list"></div>
           </section>
 
-          <div id="composer-area">
-            <div id="stream-banner" class="stream-banner hidden" role="status" aria-live="polite">
-              <span class="pulse-dot"></span>
-              <span id="stream-status">Thinking…</span>
-              <span class="stream-spacer"></span>
-              <button id="btn-stop" class="stop-btn" type="button" title="Stop generation (Esc)">■ Stop</button>
-            </div>
-            <div id="composer" class="composer">
-              <textarea
-                id="input"
-                rows="1"
-                placeholder="Message L.A.R.P.Y…"
-                spellcheck="false"
-                autocomplete="off"
-                aria-label="Message input"
-              ></textarea>
-              <div class="composer-row">
-                <div class="composer-left">
-                  <button id="btn-capture" class="tool-btn" type="button" title="Open Reader: capture or import a page" aria-label="Open Reader capture">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 5.5v16"/><path d="M8 7h8M8 11h6"/></svg>
-                    <span>Reader</span>
-                  </button>
-                  <button id="btn-attach" class="tool-btn" type="button" title="Import an image into Reader" aria-label="Import image into Reader">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m4 17 5-5 4 4 2-2 5 4"/></svg>
-                    <span>Image</span>
-                  </button>
-                  <button id="btn-think" class="tool-btn toggle" type="button" disabled aria-pressed="false" title="Reasoning is not supported by active provider/model">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0-4 10.5V17h8v-3.5A6 6 0 0 0 12 3z"/><path d="M9 20h6"/></svg>
-                    <span>Think</span>
-                  </button>
+          <!-- Chat workspace -->
+          <section id="view-chat" class="view chat-view hidden" data-view="chat" aria-label="Chat">
+            <div class="chat-header">
+              <div class="chat-header-title">
+                <span class="eyebrow">Conversation</span>
+                <div class="chat-title-row">
+                  <h1 id="chat-title">New conversation</h1>
+                  <span id="chat-meta" class="chat-meta"></span>
                 </div>
-                <div class="composer-right">
-                  <button id="composer-model" class="tool-btn model-btn" type="button" title="Switch model"></button>
-                  <button id="btn-send" class="send-btn" type="button" title="Send (Enter)">
-                    <span>Send</span>
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 12 16-8-6 16-3-7z"/><path d="m11 13 9-9"/></svg>
-                  </button>
+              </div>
+              <div class="chat-header-actions">
+                <button id="btn-chat-rename" class="icon-btn" type="button" title="Rename conversation" aria-label="Rename conversation"></button>
+                <button id="btn-chat-delete" class="icon-btn" type="button" title="Delete conversation" aria-label="Delete conversation"></button>
+                <button id="btn-new-chat" class="btn-secondary" type="button" title="New conversation (Ctrl+N)"></button>
+              </div>
+            </div>
+            <div id="chat-scroll" class="chat-scroll" aria-live="polite">
+              <div id="empty-state" class="empty-state">
+                <div id="empty-mascot" class="mascot mascot-empty" data-state="idle" aria-hidden="true"></div>
+                <h2 class="empty-title">Start a conversation</h2>
+                <p class="empty-sub">Ask a question, work through a problem, or bring a page in from the Reader. Your conversation stays local.</p>
+                <div class="empty-prompts">
+                  <button class="prompt-chip" type="button" data-prompt="Explain a difficult concept step by step with a clear example.">Explain a concept</button>
+                  <button class="prompt-chip" type="button" data-prompt="Help me solve this mathematics problem and show every step clearly: ">Work through math</button>
+                  <button class="prompt-chip" type="button" data-prompt="Review this code, explain the root cause of the issue, and suggest a clean fix: ">Review code</button>
+                  <button class="prompt-chip" type="button" data-action="open-reader">Read a page</button>
+                </div>
+                <div class="empty-hints">
+                  <span><span class="kbd">Enter</span> send</span>
+                  <span><span class="kbd">Shift</span>+<span class="kbd">Enter</span> newline</span>
+                  <span><span class="kbd">Esc</span> stop</span>
+                  <span><span class="kbd">Ctrl</span>+<span class="kbd">Shift</span>+<span class="kbd">V</span> voice</span>
+                </div>
+              </div>
+              <div id="message-list" class="message-list"></div>
+            </div>
+            <div id="composer-area" class="composer-area">
+              <div id="stream-banner" class="stream-banner hidden" role="status" aria-live="polite">
+                <span class="pulse-dot"></span>
+                <span id="stream-status">Thinking…</span>
+                <span class="stream-spacer"></span>
+                <button id="btn-stop" class="stop-btn" type="button" title="Stop generation (Esc)">Stop</button>
+              </div>
+              <div id="speech-bar" class="speech-bar hidden" role="status" aria-live="polite">
+                <span class="speech-bar-icon" data-icon="volume"></span>
+                <span id="speech-bar-text">Speaking…</span>
+                <span class="speech-bar-spacer"></span>
+                <button id="speech-pause" class="speech-control-btn" type="button">Pause</button>
+                <button id="speech-replay" class="speech-control-btn" type="button">Replay</button>
+                <button id="speech-stop" class="speech-control-btn danger" type="button">Stop</button>
+              </div>
+              <div id="composer" class="composer">
+                <textarea id="input" rows="1" placeholder="Message L.A.R.P.Y…" spellcheck="false" autocomplete="off" aria-label="Message input"></textarea>
+                <div class="composer-row">
+                  <div class="composer-left">
+                    <button id="btn-voice" class="tool-btn" type="button" title="Voice mode (Ctrl+Shift+V)"><span data-icon="mic"></span><span>Voice</span></button>
+                    <button id="btn-capture" class="tool-btn" type="button" title="Open Reader: capture or import a page"><span data-icon="reader"></span><span>Reader</span></button>
+                    <button id="btn-attach" class="tool-btn" type="button" title="Import an image into Reader"><span data-icon="image"></span><span>Image</span></button>
+                    <button id="btn-think" class="tool-btn toggle" type="button" disabled aria-pressed="false" title="Reasoning is not supported by the active provider/model"><span data-icon="sparkles"></span><span>Think</span></button>
+                  </div>
+                  <div class="composer-right">
+                    <button id="composer-model" class="tool-btn model-btn" type="button" title="Switch model"></button>
+                    <button id="btn-send" class="send-btn" type="button" title="Send (Enter)"><span>Send</span><span data-icon="send"></span></button>
+                  </div>
+                </div>
+              </div>
+              <div id="footer-hint" class="footer-hint">
+                <span id="footer-model"></span>
+                <span id="footer-provider"></span>
+                <span class="footer-hint-right">Enter send · Shift+Enter newline · Esc stop</span>
+              </div>
+            </div>
+          </section>
+
+          <!-- Reader workspace -->
+          <section id="view-reader" class="view reader-view hidden" data-view="reader" aria-label="Reader">
+            <div class="view-header">
+              <div>
+                <span class="eyebrow">Reader</span>
+                <h1>Capture, OCR &amp; Math</h1>
+              </div>
+              <div class="view-header-actions">
+                <button id="reader-library-btn" class="btn-secondary" type="button"><span data-icon="library"></span><span>Saved pages</span></button>
+                <button class="btn-ghost" type="button" data-nav="chat">Back to chat</button>
+              </div>
+            </div>
+            <div id="reader-modal" class="reader-layout">
+              <aside class="reader-side">
+                <div class="reader-section-title">Page source</div>
+                <button id="reader-capture-region" class="btn-secondary reader-action" type="button">
+                  <span data-icon="camera"></span><span>Capture region</span>
+                </button>
+                <button id="reader-capture-full" class="btn-secondary reader-action" type="button">
+                  <span data-icon="monitor"></span><span>Capture full screen</span>
+                </button>
+                <button id="reader-import-file" class="btn-secondary reader-action" type="button">
+                  <span data-icon="image"></span><span>Import image file</span>
+                </button>
+                <div id="reader-drop" class="reader-drop" tabindex="0" role="button" title="Drop an image here, or paste from the clipboard while Reader is open">
+                  Drop image here · Ctrl+V paste
+                </div>
+                <div id="reader-capabilities" class="reader-capabilities"></div>
+                <div class="reader-section-title">Saved pages</div>
+                <div id="reader-history" class="reader-history"></div>
+              </aside>
+              <section class="reader-main">
+                <div id="reader-empty" class="reader-empty">
+                  <div class="reader-empty-icon" aria-hidden="true"><span data-icon="book" data-size="34"></span></div>
+                  <strong>Capture or import a page to begin</strong>
+                  <span>The image is previewed locally. Nothing is uploaded until you explicitly press <b>Send to model</b> after reviewing the OCR text.</span>
+                </div>
+                <div id="reader-preview-wrap" class="reader-preview-wrap hidden">
+                  <div class="reader-zoom-controls" role="group" aria-label="Image zoom">
+                    <button id="reader-zoom-out" class="zoom-btn" type="button" title="Zoom out" aria-label="Zoom out">−</button>
+                    <span id="reader-zoom-level" class="zoom-level">100%</span>
+                    <button id="reader-zoom-in" class="zoom-btn" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+                    <button id="reader-zoom-reset" class="zoom-btn text" type="button" title="Reset zoom">Fit</button>
+                  </div>
+                  <div class="reader-image-stage">
+                    <img id="reader-image" alt="Local preview of the captured or imported page" />
+                  </div>
+                </div>
+                <div id="reader-status" class="reader-status hidden" role="status"></div>
+                <div id="reader-editor-wrap" class="reader-editor-wrap hidden">
+                  <div class="reader-toolbar">
+                    <button id="reader-ocr" class="btn-primary" type="button">Extract text &amp; math</button>
+                    <button id="reader-save" class="btn-secondary" type="button">Save page locally</button>
+                    <span id="reader-meta" class="reader-meta"></span>
+                  </div>
+                  <div id="reader-warnings" class="reader-warnings hidden"></div>
+                  <div class="reader-panes">
+                    <label class="reader-pane-label" for="reader-markdown">Extracted text / LaTeX · editable
+                      <textarea id="reader-markdown" spellcheck="false" placeholder="OCR text and LaTeX appear here. You can type or correct it manually."></textarea>
+                    </label>
+                    <div class="reader-rendered">
+                      <div class="reader-pane-label">Rendered preview</div>
+                      <div id="reader-preview" class="markdown-body"></div>
+                    </div>
+                  </div>
+                </div>
+                <div id="reader-send-row" class="reader-send-row hidden">
+                  <div class="reader-mode-group">
+                    <select id="reader-mode" class="text-input reader-mode" aria-label="Study mode">
+                      <option value="explain">Explain</option>
+                      <option value="math_tutor">Math Tutor</option>
+                      <option value="solve">Solve</option>
+                      <option value="notes">Notes</option>
+                      <option value="quiz">Quiz</option>
+                      <option value="ask">Ask</option>
+                    </select>
+                    <span id="reader-mode-hint" class="reader-mode-hint"></span>
+                  </div>
+                  <div id="reader-question-wrap" class="reader-question-wrap hidden">
+                    <input id="reader-question" class="text-input reader-question" type="text" maxlength="2000" autocomplete="off" placeholder="Ask a question about this page" />
+                  </div>
+                  <button id="reader-send" class="btn-primary" type="button">Send to model</button>
+                </div>
+              </section>
+            </div>
+          </section>
+
+          <!-- Library / saved pages -->
+          <section id="view-library" class="view library-view hidden" data-view="library" aria-label="Library">
+            <div class="view-header">
+              <div>
+                <span class="eyebrow">Library</span>
+                <h1>Saved pages &amp; study material</h1>
+              </div>
+              <div class="view-header-actions">
+                <button class="btn-secondary" type="button" data-nav="reader"><span data-icon="plus"></span><span>New page</span></button>
+              </div>
+            </div>
+            <div class="library-toolbar">
+              <div class="sidebar-search library-search">
+                <span class="search-icon" data-icon="search"></span>
+                <input id="library-search" type="search" placeholder="Filter saved pages" aria-label="Filter saved pages" autocomplete="off" spellcheck="false" />
+              </div>
+              <span id="library-count" class="panel-caption"></span>
+            </div>
+            <div id="library-list" class="library-list"></div>
+            <div id="library-empty" class="library-empty">
+              <div class="reader-empty-icon" aria-hidden="true"><span data-icon="library" data-size="34"></span></div>
+              <strong>No saved pages yet</strong>
+              <span>Pages you save in the Reader — with OCR text, LaTeX blocks, warnings, and metadata — stay local and appear here.</span>
+              <button class="btn-primary" type="button" data-nav="reader">Open Reader</button>
+            </div>
+          </section>
+
+          <!-- Settings workspace -->
+          <section id="view-settings" class="view settings-view hidden" data-view="settings" aria-label="Settings">
+            <div class="view-header">
+              <div>
+                <span class="eyebrow">Settings</span>
+                <h1>Preferences &amp; connectivity</h1>
+              </div>
+              <div class="view-header-actions">
+                <button id="settings-save-top" class="btn-primary" type="button">Save preferences</button>
+              </div>
+            </div>
+            <div id="settings-modal" class="settings-scroll">
+              <div class="settings-body">
+                <section class="settings-section">
+                  <div class="section-heading">
+                    <h3>Connection</h3>
+                    <span class="section-caption">Real provider diagnostics</span>
+                  </div>
+                  <div class="info-grid">
+                    <span>Provider</span><code id="settings-provider"></code>
+                    <span>Model</span><code id="settings-model"></code>
+                    <span>Endpoint</span><code id="settings-base-url"></code>
+                    <span>Timeout</span><code id="settings-timeout"></code>
+                    <span>Capabilities</span><code id="settings-capabilities"></code>
+                    <span>API key</span><code id="settings-credentials"></code>
+                  </div>
+                  <div id="settings-connection-result" class="connection-result" role="status"></div>
+                  <div class="inline-actions">
+                    <button id="settings-test-connection" class="btn-primary" type="button">Test connection</button>
+                    <button id="settings-refresh-models" class="btn-secondary" type="button">Refresh models</button>
+                    <button id="settings-change-model" class="btn-secondary" type="button">Switch model…</button>
+                  </div>
+                  <div id="settings-model-status" class="field-hint"></div>
+                  <p class="field-hint">A successful test sends a tiny real completion request to the configured model. A backend health check alone is never shown as a connected state.</p>
+                </section>
+
+                <section class="settings-section">
+                  <div class="section-heading">
+                    <h3>Voice &amp; speech</h3>
+                    <span class="section-caption">Explicit, user-initiated only</span>
+                  </div>
+                  <label class="checkbox-row">
+                    <input id="settings-voice-enabled" type="checkbox" />
+                    <span>Enable voice input and speech controls</span>
+                  </label>
+                  <p class="field-hint">Microphone use is always started by you and visible while listening. There is no wake word, background recording, or automatic listening.</p>
+                  <div class="settings-two-col">
+                    <div>
+                      <label class="field-label" for="settings-stt-engine">Speech recognition engine</label>
+                      <select id="settings-stt-engine" class="text-input">
+                        <option value="auto">Auto · browser if available, else local Whisper</option>
+                        <option value="browser">Browser Web Speech API</option>
+                        <option value="local">Local Whisper (CPU, optional extra)</option>
+                      </select>
+                      <div id="settings-voice-diagnosis" class="field-hint"></div>
+                    </div>
+                    <div>
+                      <label class="field-label" for="settings-stt-language">Recognition language</label>
+                      <select id="settings-stt-language" class="text-input">
+                        <option value="en-US">English (United States)</option>
+                        <option value="en-GB">English (United Kingdom)</option>
+                        <option value="fa-IR">Persian (Iran) — engine dependent</option>
+                        <option value="de-DE">German (Germany)</option>
+                        <option value="fr-FR">French (France)</option>
+                        <option value="es-ES">Spanish (Spain)</option>
+                      </select>
+                      <div class="field-hint">Language coverage depends on the available speech engine; unsupported languages report a clear error.</div>
+                    </div>
+                  </div>
+                  <div id="settings-consent-row" class="info-row">
+                    <span>Voice disclosure</span>
+                    <span class="consent-actions">
+                      <span id="settings-voice-consent-status" class="field-hint"></span>
+                      <button id="settings-voice-consent-toggle" class="text-btn hidden" type="button">Revoke consent</button>
+                    </span>
+                  </div>
+                  <div class="settings-divider"></div>
+                  <label class="checkbox-row">
+                    <input id="settings-auto-speak" type="checkbox" />
+                    <span>Auto-speak completed replies</span>
+                  </label>
+                  <label class="checkbox-row">
+                    <input id="settings-tts-muted" type="checkbox" />
+                    <span>Mute speech synthesis</span>
+                  </label>
+                  <div class="settings-two-col">
+                    <div>
+                      <label class="field-label" for="settings-tts-voice">System voice</label>
+                      <select id="settings-tts-voice" class="text-input">
+                        <option value="">System default voice</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label class="field-label" for="settings-tts-rate">Speech speed <span id="settings-tts-rate-value" class="field-value">1.0×</span></label>
+                      <input id="settings-tts-rate" class="range-input" type="range" min="0.5" max="2" step="0.1" value="1" />
+                    </div>
+                  </div>
+                  <div class="inline-actions">
+                    <button id="settings-voice-test" class="btn-secondary" type="button">Test voice</button>
+                    <button id="settings-open-voice" class="btn-secondary" type="button">Open voice mode</button>
+                    <span id="settings-tts-diagnosis" class="field-hint"></span>
+                  </div>
+                </section>
+
+                <section class="settings-section">
+                  <div class="section-heading">
+                    <h3>Appearance &amp; window</h3>
+                    <span class="section-caption">Local preferences</span>
+                  </div>
+                  <div class="settings-two-col">
+                    <div>
+                      <label class="field-label" for="settings-theme">Theme</label>
+                      <select id="settings-theme" class="text-input">
+                        <option value="midnight">Midnight</option>
+                        <option value="phosphor">Phosphor</option>
+                        <option value="amber">Amber</option>
+                      </select>
+                    </div>
+                    <div>
+                      <span class="field-label">Companion window</span>
+                      <div class="inline-actions">
+                        <button id="settings-compact" class="btn-secondary" type="button">Compact companion mode</button>
+                      </div>
+                    </div>
+                  </div>
+                  <label class="checkbox-row">
+                    <input id="settings-on-top" type="checkbox" />
+                    <span>Keep window always on top</span>
+                  </label>
+                  <div class="info-row">
+                    <span>Show/hide hotkey</span>
+                    <code id="settings-hotkey" class="code-pill"></code>
+                  </div>
+                  <div id="settings-hotkey-status" class="field-hint"></div>
+                </section>
+
+                <section class="settings-section">
+                  <div class="section-heading">
+                    <h3>Privacy &amp; storage</h3>
+                    <span class="section-caption">Local by default</span>
+                  </div>
+                  <div class="info-grid">
+                    <span>Database</span><code id="settings-db-path"></code>
+                    <span>Version</span><code id="settings-version"></code>
+                  </div>
+                  <p class="field-hint">Conversations, saved pages, OCR text, warnings, and images stay in your local data directory. Only content you explicitly send is transmitted to the configured provider. OCR text is framed as untrusted reference material; images are never uploaded to the text-only model. Microphone audio is never stored, and speech recognition is only active while you are listening.</p>
+                </section>
+
+                <section class="settings-section">
+                  <div class="section-heading">
+                    <h3>Keyboard shortcuts</h3>
+                    <span class="section-caption">Workspace</span>
+                  </div>
+                  <div class="shortcut-grid">
+                    <span><span class="kbd">Enter</span> Send message</span>
+                    <span><span class="kbd">Shift</span>+<span class="kbd">Enter</span> New line</span>
+                    <span><span class="kbd">Esc</span> Stop / close</span>
+                    <span><span class="kbd">Ctrl</span>+<span class="kbd">N</span> New chat</span>
+                    <span><span class="kbd">Ctrl</span>+<span class="kbd">,</span> Settings</span>
+                    <span><span class="kbd">Ctrl</span>+<span class="kbd">Shift</span>+<span class="kbd">R</span> Open Reader</span>
+                    <span><span class="kbd">Ctrl</span>+<span class="kbd">Shift</span>+<span class="kbd">V</span> Voice mode</span>
+                    <span><span class="kbd">Ctrl</span>+<span class="kbd">Shift</span>+<span class="kbd">M</span> Compact mode</span>
+                    <span><span class="kbd">Ctrl</span>+<span class="kbd">K</span> Search conversations</span>
+                  </div>
+                </section>
+
+                <div class="settings-footer-actions">
+                  <button type="button" class="btn-secondary" data-nav="home">Back to Home</button>
+                  <button id="settings-save" type="button" class="btn-primary">Save preferences</button>
                 </div>
               </div>
             </div>
-            <div id="footer-hint" class="footer-hint">
-              <span id="footer-model"></span>
-              <span id="footer-provider"></span>
-            </div>
-          </div>
+          </section>
         </main>
       </div>
+
+      <!-- Compact companion view -->
+      <section id="compact-view" class="compact-view hidden" aria-label="Compact companion">
+        <header class="compact-head">
+          <div class="compact-brand">
+            <span class="brand-name">L.A.R.P.Y.</span>
+            <span id="compact-state-label" class="state-chip" data-state="idle"><span class="state-dot"></span><span class="compact-state-text">Idle</span></span>
+          </div>
+          <div class="compact-head-actions">
+            <button id="compact-settings" class="icon-btn" type="button" title="Settings" aria-label="Open settings"></button>
+            <button id="btn-expand" class="icon-btn" type="button" title="Expand workspace (Ctrl+Shift+M)" aria-label="Expand workspace"></button>
+          </div>
+        </header>
+        <div class="compact-stage">
+          <div id="compact-mascot" class="mascot mascot-compact" data-state="idle" role="img" aria-label="L.A.R.P.Y. companion"></div>
+          <p id="compact-state-detail" class="compact-detail">Calm and ready</p>
+          <div id="voice-live-chip" class="voice-live-chip hidden" role="status"><span class="pulse-dot"></span><span id="voice-live-text">Listening…</span></div>
+          <div id="compact-message" class="compact-message">
+            <span class="compact-message-empty">Ask anything, or tap the microphone to talk.</span>
+          </div>
+          <div class="compact-controls">
+            <textarea id="compact-input" rows="1" placeholder="Message L.A.R.P.Y…" spellcheck="false" autocomplete="off" aria-label="Message L.A.R.P.Y."></textarea>
+            <div class="compact-controls-row">
+              <button id="compact-mic" class="tool-btn emphasis" type="button" title="Voice mode"><span data-icon="mic"></span><span>Talk</span></button>
+              <button id="compact-stop-speaking" class="tool-btn hidden" type="button" title="Stop speaking" aria-label="Stop speaking"><span data-icon="volumeMute"></span></button>
+              <span class="compact-model" id="compact-model"></span>
+              <button id="compact-send" class="send-btn" type="button" title="Send"><span data-icon="send"></span></button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Voice mode overlay -->
+      <section id="voice-view" class="voice-view hidden" role="dialog" aria-modal="true" aria-label="Voice mode">
+        <div class="voice-shell">
+          <header class="voice-header">
+            <div>
+              <span class="eyebrow">Voice mode</span>
+              <div class="voice-title">Talk with L.A.R.P.Y.</div>
+            </div>
+            <div class="voice-header-actions">
+              <span id="voice-engine-badge" class="engine-badge"></span>
+              <button id="voice-close" class="icon-btn" type="button" title="Return to text (Esc)" aria-label="Close voice mode"></button>
+            </div>
+          </header>
+          <div class="voice-stage">
+            <div class="voice-character">
+              <div id="voice-mascot" class="mascot mascot-voice" data-state="idle" role="img" aria-label="L.A.R.P.Y. companion"></div>
+              <div class="voice-state-line">
+                <span id="voice-state-dot" class="state-dot idle"></span>
+                <span id="voice-state-text" class="voice-state-text">Ready when you are</span>
+              </div>
+              <p id="voice-hint" class="voice-hint">Push the microphone to talk. Nothing is recorded until you start, and the microphone is released as soon as you stop.</p>
+            </div>
+            <div class="voice-panel">
+              <div id="voice-disclosure" class="voice-disclosure hidden" role="region" aria-label="Voice privacy disclosure">
+                <div class="disclosure-icon" data-icon="shield"></div>
+                <div class="disclosure-copy">
+                  <strong>Before using the microphone</strong>
+                  <p id="voice-disclosure-text"></p>
+                </div>
+                <div class="disclosure-actions">
+                  <button id="voice-consent-cancel" class="btn-secondary" type="button">Not now</button>
+                  <button id="voice-consent-accept" class="btn-primary" type="button">I understand, enable voice</button>
+                </div>
+                <span id="voice-consent-error" class="form-error hidden" role="alert"></span>
+              </div>
+              <div class="voice-transcript-block">
+                <label class="field-label" for="voice-transcript">Recognized text · review before sending</label>
+                <textarea id="voice-transcript" class="voice-transcript" rows="3" placeholder="Your words will appear here for review…" spellcheck="false"></textarea>
+                <div id="voice-interim" class="voice-interim" aria-live="polite"></div>
+              </div>
+              <div class="voice-controls">
+                <button id="voice-mic" class="mic-button" type="button"><span data-icon="mic" data-size="18"></span><span id="voice-mic-label">Start listening</span></button>
+                <button id="voice-send" class="btn-primary" type="button" disabled>Send to L.A.R.P.Y.</button>
+                <button id="voice-cancel" class="btn-secondary hidden" type="button">Cancel</button>
+                <button id="voice-stop-speaking" class="btn-secondary hidden" type="button">Stop speaking</button>
+                <button id="voice-pause-speaking" class="btn-secondary hidden" type="button">Pause</button>
+                <button id="voice-replay" class="btn-secondary hidden" type="button">Replay</button>
+                <button id="voice-speak-reply" class="btn-secondary hidden" type="button">Speak reply</button>
+              </div>
+              <div class="voice-options">
+                <label class="voice-option" for="voice-language">Language
+                  <select id="voice-language" class="text-input">
+                    <option value="en-US">English (US)</option>
+                    <option value="en-GB">English (UK)</option>
+                    <option value="fa-IR">فارسی (Iran)</option>
+                    <option value="de-DE">Deutsch</option>
+                    <option value="fr-FR">Français</option>
+                    <option value="es-ES">Español</option>
+                  </select>
+                </label>
+                <span id="voice-local-note" class="field-hint"></span>
+                <button id="voice-privacy-btn" class="text-btn" type="button">Privacy details</button>
+              </div>
+              <p id="voice-error" class="form-error hidden" role="alert"></p>
+              <div id="voice-reply" class="voice-reply hidden">
+                <div class="voice-reply-head">
+                  <span>L.A.R.P.Y.</span>
+                  <span class="consent-actions">
+                    <span id="voice-reply-state" class="field-hint"></span>
+                    <button id="voice-stop-turn" class="text-btn hidden" type="button">Stop generating</button>
+                  </span>
+                </div>
+                <div id="voice-reply-body" class="markdown-body"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
     </div>
 
     <div id="toast" class="toast hidden" role="status"></div>
@@ -221,10 +730,7 @@
             <span class="field-label">Active model</span>
             <code id="model-current" class="code-pill"></code>
           </div>
-          <p class="field-hint">
-            Switch the model for this session. Provider, endpoint, and API key come from your
-            local <code>.env</code> configuration and are never shown in this window.
-          </p>
+          <p class="field-hint">Switch the model for this session. Provider, endpoint, and API key come from your local <code>.env</code> configuration and are never shown in this window.</p>
           <label class="field-label" for="model-input">Model id</label>
           <input id="model-input" class="text-input" type="text" list="model-options" maxlength="200" autocomplete="off" spellcheck="false" />
           <datalist id="model-options"></datalist>
@@ -238,194 +744,6 @@
             <button type="submit" class="btn-primary">Switch model</button>
           </div>
         </form>
-      </div>
-    </div>
-
-    <!-- Settings dialog -->
-    <div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
-      <div class="modal modal-wide modal-settings">
-        <div class="modal-header">
-          <span id="settings-title" class="modal-title">Settings</span>
-          <button class="icon-btn modal-close" data-close-modal="settings-modal" type="button" aria-label="Close">×</button>
-        </div>
-        <div class="modal-body settings-body">
-          <section class="settings-section">
-            <div class="section-heading">
-              <h3>Connection</h3>
-              <span class="section-caption">Real provider diagnostics</span>
-            </div>
-            <div class="info-grid">
-              <span>Provider</span><code id="settings-provider"></code>
-              <span>Model</span><code id="settings-model"></code>
-              <span>Endpoint</span><code id="settings-base-url"></code>
-              <span>Timeout</span><code id="settings-timeout"></code>
-              <span>Capabilities</span><code id="settings-capabilities"></code>
-              <span>API key</span><code id="settings-credentials"></code>
-            </div>
-            <div id="settings-connection-result" class="connection-result hidden" role="status"></div>
-            <div class="inline-actions">
-              <button id="settings-test-connection" class="btn-primary" type="button">Test connection</button>
-              <button id="settings-refresh-models" class="btn-secondary" type="button">Refresh models</button>
-              <button id="settings-change-model" class="btn-secondary" type="button">Switch model…</button>
-            </div>
-            <div id="settings-model-status" class="field-hint"></div>
-            <p class="field-hint">
-              A successful test sends a tiny real completion request to the configured model. A
-              backend health check alone is never shown as a connected state.
-            </p>
-          </section>
-
-          <section class="settings-section">
-            <div class="section-heading">
-              <h3>Appearance &amp; window</h3>
-              <span class="section-caption">Local preferences</span>
-            </div>
-            <label class="field-label" for="settings-theme">Theme</label>
-            <select id="settings-theme" class="text-input">
-              <option value="midnight">Midnight</option>
-              <option value="phosphor">Phosphor</option>
-              <option value="amber">Amber</option>
-            </select>
-            <label class="checkbox-row">
-              <input id="settings-on-top" type="checkbox" />
-              <span>Keep window always on top</span>
-            </label>
-            <div class="info-row">
-              <span>Show/hide hotkey</span>
-              <code id="settings-hotkey" class="code-pill"></code>
-            </div>
-            <div id="settings-hotkey-status" class="field-hint"></div>
-          </section>
-
-          <section class="settings-section">
-            <div class="section-heading">
-              <h3>Privacy &amp; storage</h3>
-              <span class="section-caption">Local by default</span>
-            </div>
-            <div class="info-grid">
-              <span>Database</span><code id="settings-db-path"></code>
-              <span>Version</span><code id="settings-version"></code>
-            </div>
-            <p class="field-hint">
-              Conversations, saved pages, OCR text, warnings, and images stay in your local data
-              directory. Only content you explicitly send is transmitted to the configured provider.
-              OCR text is framed as untrusted reference material; images are never uploaded to the
-              text-only model.
-            </p>
-          </section>
-
-          <section class="settings-section">
-            <div class="section-heading">
-              <h3>Keyboard shortcuts</h3>
-              <span class="section-caption">Workspace</span>
-            </div>
-            <div class="shortcut-grid">
-              <span><span class="kbd">Enter</span> Send message</span>
-              <span><span class="kbd">Shift</span>+<span class="kbd">Enter</span> New line</span>
-              <span><span class="kbd">Esc</span> Stop / close</span>
-              <span><span class="kbd">Ctrl</span>+<span class="kbd">N</span> New chat</span>
-              <span><span class="kbd">Ctrl</span>+<span class="kbd">,</span> Settings</span>
-              <span><span class="kbd">Ctrl</span>+<span class="kbd">Shift</span>+<span class="kbd">R</span> Open Reader</span>
-              <span><span class="kbd">Ctrl</span>+<span class="kbd">K</span> Search conversations</span>
-            </div>
-          </section>
-
-          <div class="modal-actions">
-            <button type="button" class="btn-secondary" data-close-modal="settings-modal">Close</button>
-            <button id="settings-save" type="button" class="btn-primary">Save preferences</button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Reader: capture/import -> local preview -> CPU OCR -> editable LaTeX -> save/send -->
-    <div id="reader-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="reader-title">
-      <div class="modal reader-modal">
-        <div class="modal-header">
-          <span id="reader-title" class="modal-title">Reader · Capture, OCR &amp; Math</span>
-          <button class="icon-btn modal-close" data-close-modal="reader-modal" type="button" aria-label="Close">×</button>
-        </div>
-        <div class="reader-layout">
-          <aside class="reader-side">
-            <div class="reader-section-title">Page source</div>
-            <button id="reader-capture-region" class="btn-secondary reader-action" type="button">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l1.5-2h7L17 8h3a1 1 0 0 1 1 1v10H3V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.2"/></svg>
-              <span>Capture region</span>
-            </button>
-            <button id="reader-capture-full" class="btn-secondary reader-action" type="button">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
-              <span>Capture full screen</span>
-            </button>
-            <button id="reader-import-file" class="btn-secondary reader-action" type="button">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m4 17 5-5 4 4 2-2 5 4"/></svg>
-              <span>Import image file</span>
-            </button>
-            <div id="reader-drop" class="reader-drop" tabindex="0" title="Drop an image here, or paste from the clipboard while Reader is open">
-              Drop image here · Ctrl+V paste
-            </div>
-            <div id="reader-capabilities" class="reader-capabilities"></div>
-            <div class="reader-section-title">Saved pages</div>
-            <div id="reader-history" class="reader-history"></div>
-          </aside>
-          <section class="reader-main">
-            <div id="reader-empty" class="reader-empty">
-              <div class="reader-empty-icon" aria-hidden="true">
-                <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 5.5v16"/><path d="M8 7h8M8 11h6"/><path d="M10 15h4"/></svg>
-              </div>
-              <strong>Capture or import a page to begin</strong>
-              <span>
-                The image is previewed locally. Nothing is uploaded until you explicitly press
-                <b>Send to model</b> after reviewing the OCR text.
-              </span>
-            </div>
-            <div id="reader-preview-wrap" class="reader-preview-wrap hidden">
-              <div class="reader-zoom-controls" role="group" aria-label="Image zoom">
-                <button id="reader-zoom-out" class="zoom-btn" type="button" title="Zoom out" aria-label="Zoom out">−</button>
-                <span id="reader-zoom-level" class="zoom-level">100%</span>
-                <button id="reader-zoom-in" class="zoom-btn" type="button" title="Zoom in" aria-label="Zoom in">+</button>
-                <button id="reader-zoom-reset" class="zoom-btn text" type="button" title="Reset zoom">Fit</button>
-              </div>
-              <div class="reader-image-stage">
-                <img id="reader-image" alt="Local preview of the captured or imported page" />
-              </div>
-            </div>
-            <div id="reader-status" class="reader-status hidden" role="status"></div>
-            <div id="reader-editor-wrap" class="reader-editor-wrap hidden">
-              <div class="reader-toolbar">
-                <button id="reader-ocr" class="btn-primary" type="button">Extract text &amp; math</button>
-                <button id="reader-save" class="btn-secondary" type="button">Save page locally</button>
-                <span id="reader-meta" class="reader-meta"></span>
-              </div>
-              <div id="reader-warnings" class="reader-warnings hidden"></div>
-              <div class="reader-panes">
-                <label class="reader-pane-label" for="reader-markdown">Extracted text / LaTeX · editable
-                  <textarea id="reader-markdown" spellcheck="false" placeholder="OCR text and LaTeX appear here. You can type or correct it manually."></textarea>
-                </label>
-                <div class="reader-rendered">
-                  <div class="reader-pane-label">Rendered preview</div>
-                  <div id="reader-preview" class="markdown-body"></div>
-                </div>
-              </div>
-            </div>
-            <div id="reader-send-row" class="reader-send-row hidden">
-              <div class="reader-mode-group">
-                <select id="reader-mode" class="text-input reader-mode" aria-label="Study mode">
-                  <option value="explain">Explain</option>
-                  <option value="math_tutor">Math Tutor</option>
-                  <option value="solve">Solve</option>
-                  <option value="notes">Notes</option>
-                  <option value="quiz">Quiz</option>
-                  <option value="ask">Ask</option>
-                </select>
-                <span id="reader-mode-hint" class="reader-mode-hint"></span>
-              </div>
-              <div id="reader-question-wrap" class="reader-question-wrap hidden">
-                <input id="reader-question" class="text-input reader-question" type="text" maxlength="2000" autocomplete="off" placeholder="Ask a question about this page" />
-              </div>
-              <button id="reader-send" class="btn-primary" type="button">Send to model</button>
-            </div>
-          </section>
-        </div>
       </div>
     </div>
 

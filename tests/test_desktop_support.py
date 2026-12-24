@@ -85,6 +85,9 @@ def test_bridge_exposes_only_intended_public_methods() -> None:
         "window_minimize",
         "window_close",
         "window_toggle_on_top",
+        "window_set_compact",
+        "voice_status",
+        "voice_transcribe",
     }
     assert not hasattr(DesktopBridge, "window")
 
@@ -106,6 +109,15 @@ def test_bridge_bootstrap_preferences_and_events(tmp_path: Path) -> None:
             "themes": ["midnight", "phosphor", "amber"],
             "hotkey_active": True,
             "hotkey_error": None,
+            "compact": False,
+            "voice_enabled": True,
+            "voice_consent": False,
+            "auto_speak": False,
+            "tts_muted": False,
+            "tts_rate": 1.0,
+            "tts_voice": "",
+            "stt_language": "en-US",
+            "voice_input_engine": "auto",
         }
         assert "api_key" not in data["settings"]
         assert "api_key" not in json.dumps(data["ui"])
@@ -195,8 +207,8 @@ def test_bridge_window_geometry_is_persisted(tmp_path: Path) -> None:
 def test_settings_store_defaults_for_missing_and_corrupt_files(tmp_path: Path) -> None:
     store = DesktopSettingsStore(tmp_path / "missing.json")
     assert store.load() == DesktopSettings()
-    assert store.load().width == DEFAULT_WIDTH == 700
-    assert store.load().height == DEFAULT_HEIGHT == 520
+    assert store.load().width == DEFAULT_WIDTH == 1080
+    assert store.load().height == DEFAULT_HEIGHT == 720
     assert store.load().theme == "midnight"
     assert store.load().on_top is False
 
@@ -432,12 +444,15 @@ def test_run_desktop_wires_window_runtime_and_preferences(
     assert shell.run_desktop(settings, environment=fake_environment) == 0
     assert captured["width"] == 760
     assert captured["height"] == 580
-    assert captured["min_size"] == (520, 380)
+    assert captured["min_size"] == (380, 460)
     assert captured["resizable"] is True
     assert captured["text_select"] is True
     assert captured["on_top"] is True
     assert captured["url"] == str(shell._INDEX_FILE)
-    assert captured["start_kwargs"] == {"gui": "qt", "private_mode": True}
+    assert captured["start_kwargs"]["gui"] == "qt"
+    assert captured["start_kwargs"]["private_mode"] is True
+    if "icon" in captured["start_kwargs"]:
+        assert Path(captured["start_kwargs"]["icon"]).is_file()
     assert captured["js_api"].__class__.__name__ == "DesktopBridge"
     assert captured["bootstrap_during_run"]["ui"]["theme"] == "amber"
     assert captured["bootstrap_during_run"]["ui"]["hotkey_active"] is False

@@ -24,6 +24,11 @@ from larpy.errors import DesktopError, InvalidInputError, LarpyError
 from larpy.extraction.preview import normalize_reader_mode
 from larpy.models import MessageSource
 from larpy.reader import ReaderService
+from larpy.speech import (
+    LocalWhisperTranscriber,
+    SpeechStatus,
+    decode_audio_payload,
+)
 from larpy.ui.viewmodels import ConversationView, MessageView
 
 T = TypeVar("T")
@@ -32,6 +37,7 @@ EventCallback = Callable[[dict[str, Any]], None]
 CloseStore = Callable[[], None]
 ServiceFactory = Callable[[], tuple[ConversationService, CloseStore]]
 ReaderFactory = Callable[[ConversationService], ReaderService]
+Transcriber = LocalWhisperTranscriber
 
 _HISTORY_LIMIT = 200
 _MAX_EXTERNAL_URL_LENGTH = 2048
@@ -87,6 +93,7 @@ class DesktopRuntime:
         emit: EventCallback | None = None,
         emit_interval: float = 0.033,
         reader_factory: ReaderFactory | None = None,
+        transcriber: Transcriber | None = None,
     ) -> None:
         self._service_factory = service_factory
         self._info = info
@@ -97,6 +104,7 @@ class DesktopRuntime:
         self._service: ConversationService | None = None
         self._reader_factory = reader_factory
         self._reader: ReaderService | None = None
+        self._transcriber = transcriber
         self._close_store: CloseStore | None = None
         self._active_task: asyncio.Task[None] | None = None
         self._turn_counter = 0
@@ -244,6 +252,19 @@ class DesktopRuntime:
             }
         return reader.state()
 
+    def _voice_status_payload(self) -> dict[str, Any]:
+        transcriber = self._transcriber
+        if transcriber is None:
+            return SpeechStatus(
+                available=False,
+                engine=None,
+                model=None,
+                local=True,
+                reason="Local speech recognition is not configured in this runtime.",
+                install_hint=None,
+            ).to_dict()
+        return transcriber.status().to_dict()
+
     def _capabilities_dict(self, service: ConversationService) -> dict[str, bool]:
         capabilities = service.capabilities
         return {
@@ -309,6 +330,7 @@ class DesktopRuntime:
             "settings": self._info.to_dict(),
             "startup_error": self._startup_error,
             "reader": self._reader_state_payload(),
+            "voice": self._voice_status_payload(),
             **self._state_payload(),
         }
         payload["capabilities"] = self._capabilities_dict(service)
@@ -409,6 +431,31 @@ class DesktopRuntime:
         turn_id = f"turn-{self._turn_counter}"
         self._active_task = asyncio.create_task(self._run_turn(text, turn_id, source=source))
         return {"turn_id": turn_id}
+
+    # ------------------------------------------------------------------
+    # Voice input (optional local CPU transcription; never uploaded)
+    # ------------------------------------------------------------------
+
+    def voice_status(self) -> dict[str, Any]:
+        return self._voice_status_payload()
+
+    def transcribe_audio(
+        self, data_url: Any, mime_type: Any = None, language: Any = None
+    ) -> dict[str, Any]:
+        if language is not None and not isinstance(language, str):
+            raise InvalidInputError("Speech language must be text.")
+        audio, normalized_mime = decode_audio_payload(data_url, mime_type)
+        return self._call(self._transcribe_audio(audio, normalized_mime, language), timeout=600.0)
+
+    async def _transcribe_audio(
+        self, audio: bytes, mime_type: str, language: str | None
+    ) -> dict[str, Any]:
+        transcriber = self._transcriber
+        if transcriber is None:
+            from larpy.speech import SpeechUnavailableError
+
+            raise SpeechUnavailableError("Local speech recognition is not configured.")
+        return await asyncio.to_thread(transcriber.transcribe, audio, mime_type, language)
 
     # ------------------------------------------------------------------
     # Reader API (capture -> preview -> OCR -> send/save/delete)

@@ -1,5 +1,6 @@
 import { renderMarkdown } from "./markdown.js";
 import { icon } from "./icons.js";
+import { MASCOT_META, mountMascot, setMascotState } from "./mascot.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -145,6 +146,8 @@ const state = {
   searchRequestId: 0,
   connection: { status: "idle", message: "Connection not verified", detail: "" },
   discoveredModels: [],
+  platform: {},
+  view: "home",
   reader: {
     open: false,
     busy: false,
@@ -324,6 +327,17 @@ function renderConnectionStatus() {
           ? "Running a real minimal provider completion..."
           : "Connection not verified yet. Open Settings to run a real connection test.";
   els.connectionStatus.title = title;
+  if (NEW_UI) {
+    const homeChip = $("home-connection-chip");
+    if (homeChip) homeChip.className = `status-chip ${connection.status}`;
+    const homeText = $("home-connection-text");
+    if (homeText) homeText.textContent = connection.message;
+    const homeDot = $("home-connection-dot");
+    if (homeDot) homeDot.className = `status-dot ${connection.status}`;
+    const homeChipText = $("home-connection-chip-text");
+    if (homeChipText) homeChipText.textContent = connection.message;
+    updateAssistantVisuals();
+  }
   renderSettingsConnection();
 }
 
@@ -506,6 +520,7 @@ function applyPreferencesPayload(payload) {
 function applyBootstrap(data) {
   state.settings = data.settings || {};
   state.app = data.app || {};
+  state.platform = data.platform || {};
   state.capabilities = {
     ...state.capabilities,
     ...(data.capabilities || {}),
@@ -531,6 +546,7 @@ function applyBootstrap(data) {
       error: true,
     });
   }
+  state.view = "home";
   renderAll(true);
 }
 
@@ -571,10 +587,37 @@ function capabilitiesLabel() {
 }
 
 function renderHeader() {
+  let contextText = "new conversation";
   if (state.activeConversation) {
-    els.titlebarContext.textContent = `#${state.activeConversation.id} · ${state.activeConversation.title}`;
+    contextText = `#${state.activeConversation.id} · ${state.activeConversation.title}`;
+  }
+  if (NEW_UI) {
+    const viewLabel =
+      state.view === "home"
+        ? "Home"
+        : state.view === "reader"
+          ? "Reader"
+          : state.view === "library"
+            ? "Library"
+            : state.view === "settings"
+              ? "Settings"
+              : "";
+    els.titlebarContext.textContent =
+      state.view === "home" ? "Home" : state.view === "chat" ? contextText : viewLabel;
+    const chatTitle = $("chat-title");
+    if (chatTitle) chatTitle.textContent = state.activeConversation ? state.activeConversation.title : "New conversation";
+    const chatMeta = $("chat-meta");
+    if (chatMeta) {
+      chatMeta.textContent = state.activeConversation
+        ? `#${state.activeConversation.id} · ${state.model || ""}`
+        : state.model || "";
+    }
+    const renameBtn = $("btn-chat-rename");
+    const deleteBtn = $("btn-chat-delete");
+    if (renameBtn) renameBtn.disabled = !state.activeConversation;
+    if (deleteBtn) deleteBtn.disabled = !state.activeConversation;
   } else {
-    els.titlebarContext.textContent = "new conversation";
+    els.titlebarContext.textContent = contextText;
   }
   const model = modelDisplayName(state.model);
   els.modelIndicator.textContent = `${model}`;
@@ -770,6 +813,7 @@ function renderComposerState() {
   } else {
     els.btnStop.disabled = false;
   }
+  if (NEW_UI) updateAssistantVisuals();
 }
 
 function renderAll(forceScroll = false) {
@@ -778,6 +822,13 @@ function renderAll(forceScroll = false) {
   renderConnectionStatus();
   renderMessages(forceScroll);
   renderComposerState();
+  if (NEW_UI) {
+    renderHome();
+    updateNavCounts();
+    if (state.view === "library") renderLibrary();
+    if (state.view === "home") renderHome();
+    updateAssistantVisuals();
+  }
 }
 
 function scrollToBottom(force = false) {
@@ -825,6 +876,10 @@ function populateSettings() {
 function openSettings() {
   populateSettings();
   if (els.settingsModelStatus) els.settingsModelStatus.textContent = "";
+  if (NEW_UI) {
+    setView("settings");
+    return;
+  }
   openModal(els.settingsModal);
 }
 
@@ -873,6 +928,7 @@ async function newConversation() {
     const data = await apiCall("new_conversation");
     resetConversationSearch();
     applyStatePayload(data, { replaceMessages: true, clearNotices: true });
+    if (NEW_UI) setView("chat");
     els.input.focus();
   } catch (error) {
     addNotice(`Error: ${error.message}`, true);
@@ -889,6 +945,7 @@ async function switchConversation(conversationId) {
   try {
     const data = await apiCall("load_conversation", conversationId);
     applyStatePayload(data, { replaceMessages: true, clearNotices: true });
+    if (NEW_UI) setView("chat");
     els.input.focus();
   } catch (error) {
     addNotice(`Error: ${error.message}`, true);
@@ -1218,6 +1275,7 @@ async function submitModel(event) {
       "Connection not verified",
       "Run Test connection to verify the newly selected model.",
     );
+    renderHome();
     showToast(`Model switched to ${state.model} for this session.`);
   } catch (error) {
     els.modelError.textContent = error.message;
@@ -1264,6 +1322,11 @@ function applyReaderState(reader) {
   if (Array.isArray(reader.extractions)) state.reader.extractions = reader.extractions;
   renderReaderCapabilities();
   renderReaderHistory();
+  if (NEW_UI) {
+    updateNavCounts();
+    renderHome();
+    if (state.view === "library") renderLibrary();
+  }
 }
 
 function renderReaderCapabilities() {
@@ -1294,6 +1357,15 @@ function renderReaderCapabilities() {
       false,
       ocr.reason || "Install the optional OCR extra.",
     );
+  }
+  if (NEW_UI) {
+    const homeOcr = $("home-ocr-status");
+    if (homeOcr) {
+      homeOcr.textContent = ocr.available
+        ? `${ocr.engine || "OCR"}${ocr.version ? ` ${ocr.version}` : ""} · CPU`
+        : "Not installed (optional extra)";
+      homeOcr.title = ocr.reason || "";
+    }
   }
 }
 
@@ -1420,6 +1492,7 @@ function setReaderBusy(busy, message, isError = false) {
     els.readerStatus.classList.toggle("busy", state.reader.busy && !isError);
   }
   updateReaderControls();
+  if (NEW_UI) updateAssistantVisuals();
 }
 
 function renderReaderPreview() {
@@ -1494,18 +1567,28 @@ function setReaderExtraction(extraction, { preserveEditor = false } = {}) {
   renderReader();
 }
 
-async function openReader() {
-  openModal(els.readerModal);
+function openReader() {
+  if (NEW_UI) {
+    els.readerModal?.classList.remove("hidden");
+    setView("reader");
+  } else {
+    openModal(els.readerModal);
+  }
   state.reader.open = true;
   renderReader();
-  try {
-    const reader = await apiCall("reader_state");
-    applyReaderState(reader);
-    renderReader();
-  } catch (error) {
-    setReaderStatus(`Could not load Reader state: ${error.message}`, true);
+  if (!NEW_UI) {
+    // legacy modal reader loads state below
   }
-  if (els.readerMarkdown && state.reader.extraction) els.readerMarkdown.focus();
+  return (async () => {
+    try {
+      const reader = await apiCall("reader_state");
+      applyReaderState(reader);
+      renderReader();
+    } catch (error) {
+      setReaderStatus(`Could not load Reader state: ${error.message}`, true);
+    }
+    if (els.readerMarkdown && state.reader.extraction) els.readerMarkdown.focus();
+  })();
 }
 
 function handleReaderCaptureResult(data, message) {
@@ -1739,8 +1822,11 @@ async function sendReaderToChat() {
   }
   state.reader.busy = false;
   updateReaderControls();
-  closeModal(els.readerModal);
-  state.reader.open = false;
+  if (NEW_UI) setView("chat");
+  else {
+    closeModal(els.readerModal);
+    state.reader.open = false;
+  }
 
   const userContent =
     mode === "ask"
@@ -1797,10 +1883,418 @@ async function sendReaderToChat() {
     );
     state.notices.push({ key: nextKey(), text: `Error: ${error.message}`, error: true });
     renderAll(true);
-    openModal(els.readerModal);
-    state.reader.open = true;
-    renderReader();
+    if (NEW_UI) {
+      openReader();
+    } else {
+      openModal(els.readerModal);
+      state.reader.open = true;
+      renderReader();
+    }
     setReaderStatus(`Could not send page: ${error.message}`, true);
+  }
+}
+
+const NEW_UI = Boolean(document.getElementById("view-home"));
+
+function injectStaticIcons() {
+  document.querySelectorAll("[data-icon]").forEach((el) => {
+    if (!el.innerHTML.trim()) {
+      el.innerHTML = icon(el.dataset.icon || "alert", Number(el.dataset.size) || 16);
+    }
+  });
+  const buttonIcons = {
+    "btn-sidebar": ["panel", 16],
+    "btn-compact": ["compact", 15],
+    "btn-pin": ["pin", 15],
+    "btn-settings-top": ["settings", 15],
+    "btn-settings": ["settings", 15],
+    "btn-chat-rename": ["edit", 15],
+    "btn-chat-delete": ["trash", 15],
+    "btn-new-chat": ["plus", 15],
+    "compact-settings": ["settings", 15],
+    "btn-expand": ["expand", 15],
+    "voice-close": ["close", 16],
+  };
+  for (const [id, [name, size]] of Object.entries(buttonIcons)) {
+    const el = $(id);
+    if (el && !el.innerHTML.trim()) el.innerHTML = icon(name, size);
+  }
+}
+
+function configureNewUiChrome() {
+  if (!NEW_UI) return;
+  injectStaticIcons();
+  document.querySelectorAll(".mascot").forEach((el) => {
+    if (!el.querySelector(".mascot-svg")) mountMascot(el, { state: "idle" });
+  });
+  // Voice and compact views are optional unfinished additions; keep them hidden
+  // until fully wired so no visible control is inert.
+  for (const id of [
+    "btn-voice",
+    "home-mic",
+    "btn-compact",
+    "compact-view",
+    "voice-view",
+    "speech-bar",
+    "settings-compact",
+  ]) {
+    const el = $(id);
+    if (el) el.classList.add("hidden");
+  }
+  const voiceToggle = $("settings-voice-enabled");
+  if (voiceToggle) {
+    const section = voiceToggle.closest(".settings-section");
+    if (section) section.classList.add("hidden");
+  }
+  const voiceRow = $("home-voice-status");
+  if (voiceRow) {
+    const row = voiceRow.closest(".system-row");
+    if (row) row.classList.add("hidden");
+  }
+}
+
+function updateNavCounts() {
+  if (!NEW_UI) return;
+  const chatCount = $("nav-chat-count");
+  if (chatCount) chatCount.textContent = state.conversations.length ? String(state.conversations.length) : "";
+  const libCount = $("nav-library-count");
+  if (libCount) {
+    const count = state.reader.extractions.length;
+    libCount.textContent = count ? String(count) : "";
+  }
+}
+
+function currentAssistantState() {
+  if (!state.ready) return "offline";
+  if (state.streaming) return "thinking";
+  if (state.reader.busy) return "working";
+  if (state.connection.status === "error") return "error";
+  return "idle";
+}
+
+function updateAssistantVisuals() {
+  if (!NEW_UI) return;
+  const key = currentAssistantState();
+  const meta = MASCOT_META[key] || MASCOT_META.idle;
+  document.querySelectorAll(".mascot").forEach((el) => setMascotState(el, key));
+  const titlebarState = $("titlebar-state");
+  if (titlebarState) titlebarState.dataset.state = key;
+  const titlebarDot = $("titlebar-state-dot");
+  if (titlebarDot) titlebarDot.className = `state-dot ${key}`;
+  const titlebarLabel = $("titlebar-state-label");
+  if (titlebarLabel) titlebarLabel.textContent = meta.label;
+  const homeLabel = $("home-state-label");
+  if (homeLabel) homeLabel.textContent = meta.label;
+  const homeDetail = $("home-state-detail");
+  if (homeDetail) homeDetail.textContent = meta.short;
+  const compactLabel = $("compact-state-label");
+  if (compactLabel) compactLabel.dataset.state = key;
+}
+
+function platformLabel() {
+  const platform = state.platform || {};
+  const env = platform.environment_label || platform.platform || "Desktop";
+  const backend = platform.desktop_backend || platform.backend_label || "";
+  return backend && !String(backend).toLowerCase().includes(String(env).toLowerCase())
+    ? `${env} · ${backend}`
+    : backend || env;
+}
+
+function renderHome() {
+  if (!NEW_UI) return;
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+  const greetingEl = $("home-greeting");
+  if (greetingEl) greetingEl.textContent = greeting;
+  const model = state.model || state.settings.model || "";
+  const setText = (id, text) => {
+    const el = $(id);
+    if (el) el.textContent = text;
+  };
+  setText("home-model", model);
+  setText("home-model-chip", model);
+  setText("home-provider", state.settings.provider || "unknown");
+  setText("home-platform", platformLabel());
+  setText("home-platform-chip", platformLabel());
+  const ocr = state.reader.capabilities.ocr || {};
+  const homeOcr = $("home-ocr-status");
+  if (homeOcr) {
+    homeOcr.textContent = ocr.available
+      ? `${ocr.engine || "OCR"}${ocr.version ? ` ${ocr.version}` : ""} · CPU`
+      : "Not installed (optional extra)";
+    homeOcr.title = ocr.reason || "";
+  }
+  const recent = $("home-recent-conversations");
+  if (recent) {
+    recent.replaceChildren();
+    const chats = state.conversations.slice(0, 5);
+    if (!chats.length) {
+      const empty = document.createElement("div");
+      empty.className = "recent-empty";
+      empty.textContent = "No conversations yet. Ask something above to begin.";
+      recent.appendChild(empty);
+    } else {
+      for (const conversation of chats) {
+        const item = document.createElement("button");
+        item.type = "button";
+        item.className = "recent-item";
+        const main = document.createElement("span");
+        main.className = "recent-main";
+        const title = document.createElement("span");
+        title.className = "recent-title";
+        title.textContent = conversation.title || "(untitled)";
+        const meta = document.createElement("span");
+        meta.className = "recent-meta";
+        const count = Number(conversation.message_count || 0);
+        const when = formatTime(conversation.updated_at);
+        meta.textContent = `${count} message${count === 1 ? "" : "s"}${when ? ` · ${when}` : ""}`;
+        main.append(title, meta);
+        item.append(main);
+        item.addEventListener("click", () => {
+          switchConversation(conversation.id);
+          setView("chat");
+        });
+        recent.appendChild(item);
+      }
+    }
+  }
+  updateNavCounts();
+  updateAssistantVisuals();
+}
+
+function renderLibrary() {
+  if (!NEW_UI) return;
+  const list = $("library-list");
+  if (!list) return;
+  const searchInput = $("library-search");
+  const query = (searchInput ? searchInput.value : "").trim().toLowerCase();
+  const entries = state.reader.extractions.filter((item) => {
+    if (!query) return true;
+    return (
+      String(item.source_label || "").toLowerCase().includes(query) ||
+      String(item.preview || "").toLowerCase().includes(query)
+    );
+  });
+  const countEl = $("library-count");
+  if (countEl) {
+    countEl.textContent = entries.length
+      ? `${entries.length} saved page${entries.length === 1 ? "" : "s"}`
+      : "";
+  }
+  const empty = $("library-empty");
+  if (empty) empty.classList.toggle("hidden", entries.length > 0);
+  list.replaceChildren();
+  for (const item of entries) {
+    const card = document.createElement("article");
+    card.className = "library-card";
+    const head = document.createElement("div");
+    head.className = "library-card-head";
+    const title = document.createElement("div");
+    title.className = "library-card-title";
+    title.textContent = item.source_label || `Page #${item.id}`;
+    head.appendChild(title);
+    const meta = document.createElement("div");
+    meta.className = "library-card-meta";
+    const bits = [item.status || "captured"];
+    if (item.ocr_engine) bits.push(`${item.ocr_engine}${item.ocr_version ? ` ${item.ocr_version}` : ""}`);
+    if (Number(item.warning_count || 0) > 0) {
+      bits.push(`${item.warning_count} warning${item.warning_count === 1 ? "" : "s"}`);
+    }
+    if (item.has_image) bits.push("image saved");
+    meta.textContent = bits.join(" · ");
+    const preview = document.createElement("p");
+    preview.className = "library-card-preview";
+    preview.textContent = item.preview || "No extracted text yet.";
+    const actions = document.createElement("div");
+    actions.className = "library-card-actions";
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "btn-secondary";
+    open.textContent = "Open";
+    open.addEventListener("click", () => openSavedPage(item.id));
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "icon-btn danger";
+    del.title = "Delete saved page";
+    del.setAttribute("aria-label", `Delete saved page ${item.id}`);
+    del.innerHTML = icon("trash", 15);
+    del.addEventListener("click", () => deleteReaderExtraction(item.id));
+    actions.append(open, del);
+    card.append(head, meta, preview, actions);
+    list.appendChild(card);
+  }
+  updateNavCounts();
+}
+
+async function openSavedPage(id) {
+  await loadReaderExtraction(id);
+  setView("reader");
+}
+
+function setView(view) {
+  if (!NEW_UI) return;
+  const target = $(`view-${view}`);
+  if (!target) return;
+  document.querySelectorAll("#main > .view").forEach((section) => {
+    section.classList.toggle("hidden", section !== target);
+  });
+  const app = $("app");
+  if (app) app.dataset.view = view;
+  state.view = view;
+  state.reader.open = view === "reader";
+  document.querySelectorAll(".nav-item[data-nav]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.nav === view);
+  });
+  const sidebar = $("sidebar");
+  if (sidebar) sidebar.classList.remove("open");
+  const appEl = $("app");
+  if (appEl) appEl.classList.remove("sidebar-open");
+  const scrim = $("sidebar-scrim");
+  if (scrim) scrim.classList.add("hidden");
+  if (view === "home") renderHome();
+  if (view === "library") renderLibrary();
+  if (view === "settings") {
+    populateSettings();
+    renderSettingsConnection();
+  }
+  if (view === "reader") renderReader();
+  if (view === "chat") {
+    renderSidebar();
+    renderMessages(false);
+    renderComposerState();
+  }
+  renderHeader();
+  updateAssistantVisuals();
+}
+
+function bindNewUiEvents() {
+  if (!NEW_UI) return;
+  document.querySelectorAll("[data-nav]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = btn.dataset.nav;
+      if (target === "reader") openReader();
+      else if (["home", "chat", "library", "settings"].includes(target)) setView(target);
+    });
+  });
+  const sidebarToggle = $("btn-sidebar");
+  if (sidebarToggle) {
+    sidebarToggle.addEventListener("click", () => {
+      const isOpen = $("app")?.classList.toggle("sidebar-open");
+      $("sidebar-scrim")?.classList.toggle("hidden", !isOpen);
+    });
+  }
+  $("sidebar-scrim")?.addEventListener("click", () => {
+    $("sidebar")?.classList.remove("open");
+    $("app")?.classList.remove("sidebar-open");
+    $("sidebar-scrim")?.classList.add("hidden");
+  });
+  const homeInput = $("home-input");
+  const resizeHomeInput = () => {
+    if (!homeInput) return;
+    homeInput.style.height = "auto";
+    homeInput.style.height = `${Math.min(homeInput.scrollHeight, 140)}px`;
+  };
+  const sendFromHome = () => {
+    if (!homeInput) return;
+    const text = homeInput.value.trim();
+    if (!text) return;
+    homeInput.value = "";
+    resizeHomeInput();
+    els.input.value = text;
+    autoResizeInput();
+    setView("chat");
+    sendCurrentMessage();
+  };
+  if (homeInput) {
+    homeInput.addEventListener("input", resizeHomeInput);
+    homeInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        sendFromHome();
+      }
+    });
+  }
+  $("home-send")?.addEventListener("click", sendFromHome);
+  $("home-test-connection")?.addEventListener("click", () => {
+    testProviderConnection();
+  });
+  $("home-reader")?.addEventListener("click", () => {
+    openReader();
+  });
+  $("reader-library-btn")?.addEventListener("click", () => setView("library"));
+  const librarySearch = $("library-search");
+  if (librarySearch) {
+    librarySearch.addEventListener("input", () => renderLibrary());
+  }
+  const handleActionClick = (event) => {
+    const actionEl = event.target.closest("[data-action]");
+    if (!actionEl) return;
+    const action = actionEl.dataset.action;
+    if (action === "open-reader") {
+      event.preventDefault();
+      openReader();
+    } else if (action === "capture-screen") {
+      event.preventDefault();
+      openReader().then(() => readerCapture("region"));
+    } else if (action === "focus-command") {
+      event.preventDefault();
+      if (homeInput) {
+        homeInput.focus();
+        homeInput.select();
+      }
+    } else if (action === "open-recent") {
+      event.preventDefault();
+      const latest = state.conversations[0];
+      if (latest) {
+        switchConversation(latest.id);
+        setView("chat");
+      } else {
+        homeInput?.focus();
+      }
+    }
+  };
+  $("view-home")?.addEventListener("click", (event) => {
+    const prompt = event.target.closest("[data-prompt]");
+    if (prompt && homeInput) {
+      homeInput.value = prompt.dataset.prompt || "";
+      resizeHomeInput();
+      homeInput.focus();
+      const end = homeInput.value.length;
+      homeInput.setSelectionRange(end, end);
+      return;
+    }
+    handleActionClick(event);
+  });
+  $("btn-chat-rename")?.addEventListener("click", () => {
+    if (state.activeConversation) openRenameModal(state.activeConversation.id);
+    else showToast("Start a conversation before renaming it.", true);
+  });
+  $("btn-chat-delete")?.addEventListener("click", () => {
+    if (state.activeConversation) openDeleteModal(state.activeConversation.id);
+    else showToast("No conversation selected.", true);
+  });
+  $("settings-save-top")?.addEventListener("click", () => {
+    savePreferences();
+  });
+  const viewChat = $("view-chat");
+  if (viewChat) {
+    viewChat.addEventListener("click", (event) => {
+      if (handleCopyAction(event)) return;
+      const prompt = event.target.closest("[data-prompt]");
+      if (prompt) {
+        els.input.value = prompt.dataset.prompt || "";
+        autoResizeInput();
+        els.input.focus();
+        const length = els.input.value.length;
+        els.input.setSelectionRange(length, length);
+        return;
+      }
+      const action = event.target.closest("[data-action]");
+      if (action && action.dataset.action === "open-reader") {
+        event.preventDefault();
+        openReader();
+      }
+    });
   }
 }
 
@@ -1835,10 +2329,10 @@ function bindEvents() {
     savePreferences();
   });
   els.settingsChangeModel.addEventListener("click", () => {
-    closeModal(els.settingsModal);
+    if (!NEW_UI) closeModal(els.settingsModal);
     openModelModal();
   });
-  els.btnReader.addEventListener("click", () => {
+  els.btnReader?.addEventListener("click", () => {
     openReader();
   });
   els.btnCapture.addEventListener("click", () => {
@@ -1957,7 +2451,13 @@ function bindEvents() {
     if (prompt) {
       els.input.value = prompt.dataset.prompt || "";
       autoResizeInput();
-      sendCurrentMessage();
+      if (NEW_UI) {
+        els.input.focus();
+        const end = els.input.value.length;
+        els.input.setSelectionRange(end, end);
+      } else {
+        sendCurrentMessage();
+      }
     }
   });
   els.btnThink.addEventListener("click", () => {
@@ -2117,14 +2617,21 @@ function waitForApi(timeoutMs = 12000) {
 }
 
 async function init() {
+  configureNewUiChrome();
   bindEvents();
+  bindNewUiEvents();
   autoResizeInput();
   try {
     await waitForApi();
     const data = await apiCall("bootstrap");
     state.ready = true;
     applyBootstrap(data);
-    els.input.focus();
+    if (NEW_UI) {
+      setView("home");
+      $("home-input")?.focus();
+    } else {
+      els.input.focus();
+    }
   } catch (error) {
     state.ready = false;
     state.notices.push({

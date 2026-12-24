@@ -35,6 +35,22 @@ def test_desktop_assets_have_no_remote_urls_and_icons_module_exists() -> None:
         assert "https://" not in text
 
 
+def test_desktop_app_js_ids_and_icons_resolve_in_html() -> None:
+    html = (DESKTOP_ASSETS / "index.html").read_text(encoding="utf-8")
+    app_js = (DESKTOP_ASSETS / "app.js").read_text(encoding="utf-8")
+    icons_js = (DESKTOP_ASSETS / "icons.js").read_text(encoding="utf-8")
+    html_ids = set(re.findall(r'id="([^"]+)"', html))
+    # btn-reader is the legacy sidebar entry point; the workspace uses data-nav="reader".
+    required_ids = set(re.findall(r'\$\("([^"]+)"\)', app_js)) - {"btn-reader"}
+    missing = sorted(required_ids - html_ids)
+    assert not missing, f"app.js references missing desktop element ids: {missing}"
+    icon_names = set(re.findall(r"^\s{2}([A-Za-z0-9_]+):\s*[\"']<", icons_js, re.M))
+    used_icons = set(re.findall(r'data-icon="([^"]+)"', html))
+    unknown_icons = sorted(used_icons - icon_names)
+    assert not unknown_icons, f"index.html uses unknown icons: {unknown_icons}"
+    assert len(re.findall(r'id="([^"]+)"', html)) == len(html_ids), "index.html has duplicate ids"
+
+
 def test_web_index_references_existing_local_assets_and_mobile_primitives() -> None:
     html = WEB_INDEX.read_text(encoding="utf-8")
     assert 'name="viewport"' in html
@@ -60,12 +76,11 @@ def test_frontend_javascript_syntax(tmp_path: Path) -> None:
     node = shutil.which("node")
     if node is None:
         pytest.skip("node is not installed")
-    for name in ("app.js", "markdown.js", "icons.js"):
-        src = DESKTOP_ASSETS / name
-        target = tmp_path / f"{name}.mjs"
+    for src in sorted(DESKTOP_ASSETS.glob("*.js")):
+        target = tmp_path / f"{src.name}.mjs"
         target.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
         result = subprocess.run([node, "--check", str(target)], capture_output=True, text=True)
-        assert result.returncode == 0, result.stderr
+        assert result.returncode == 0, f"{src.name}: {result.stderr}"
     web_script = tmp_path / "web-index.mjs"
     web_script.write_text(
         _extract_module_script(WEB_INDEX.read_text(encoding="utf-8")), encoding="utf-8"

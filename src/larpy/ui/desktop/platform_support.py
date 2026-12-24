@@ -13,7 +13,7 @@ from typing import Any, Literal
 
 INSTALL_HINT_LINUX = (
     "Install a pywebview GUI backend: "
-    '`pip install -e ".[linux-desktop]"` (Qt + QtWebEngine), or on Ubuntu install '
+    '`pip install -e ".[dev,linux-desktop]"` (Qt + QtWebEngine), or on Ubuntu install '
     "`python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1` and use a venv created with "
     "`--system-site-packages` (GTK + WebKit2)."
 )
@@ -349,7 +349,7 @@ def probe_desktop_environment(
 
 def backend_install_instructions() -> Sequence[str]:
     return (
-        'Linux / WSLg (Qt, pip): pip install -e ".[linux-desktop]"',
+        'Linux / WSLg (Qt, pip): pip install -e ".[dev,linux-desktop]"',
         "Ubuntu (GTK): sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1",
         "Use a venv created with `python3 -m venv --system-site-packages .venv` for GTK.",
     )

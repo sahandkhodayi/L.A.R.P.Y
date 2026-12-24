@@ -2,7 +2,6 @@ name: CI
 
 on:
   push:
-    branches: [main]
   pull_request:
 
 permissions:
@@ -11,30 +10,35 @@ permissions:
 jobs:
   checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
           cache: pip
 
-      - name: Install dependencies
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install project with dev dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[dev]" -r requirements-api.txt
+          python -m pip install -e ".[dev]"
+
+      - name: Run tests (all provider/API calls mocked, no API keys required)
+        run: pytest
 
       - name: Lint
-        run: ruff check src tests api/main.py
+        run: ruff check src tests api
 
-      - name: Check formatting
-        run: ruff format --check src tests api/main.py
+      - name: Format check
+        run: ruff format --check src tests api
 
-      - name: Type-check
+      - name: Type check
         run: mypy
-
-      - name: Test
-        run: pytest -q

@@ -17,6 +17,7 @@ from larpy.errors import ConfigError, DesktopError
 from larpy.extraction.ocr import OcrService, create_ocr_service
 from larpy.providers import create_provider
 from larpy.reader import ReaderService
+from larpy.speech import create_speech_transcriber
 from larpy.storage.sqlite import SQLiteConversationStore
 from larpy.ui.desktop.bridge import DesktopBridge
 from larpy.ui.desktop.controller import DesktopRuntime, RuntimeInfo
@@ -26,6 +27,8 @@ from larpy.ui.desktop.platform_support import (
     probe_desktop_environment,
 )
 from larpy.ui.desktop.settings_store import (
+    COMPACT_HEIGHT,
+    COMPACT_WIDTH,
     MAX_HEIGHT,
     MAX_WIDTH,
     MIN_HEIGHT,
@@ -35,6 +38,8 @@ from larpy.ui.desktop.settings_store import (
 
 ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 _INDEX_FILE = ASSETS_DIR / "index.html"
+_ICON_FILE = ASSETS_DIR / "app-icon.png"
+_ICON_ICO_FILE = ASSETS_DIR / "app-icon.ico"
 
 
 def _build_runtime(settings: Settings) -> DesktopRuntime:
@@ -79,11 +84,12 @@ def _build_runtime(settings: Settings) -> DesktopRuntime:
         service_factory=service_factory,
         info=info,
         reader_factory=reader_factory,
+        transcriber=create_speech_transcriber(),
     )
 
 
 def _apply_dark_titlebar() -> None:
-    """Ask Windows to render the native title bar in dark mode."""
+    """Apply Windows dark title bar and the custom application icon when possible."""
     if sys.platform != "win32":
         return
     try:
@@ -107,6 +113,22 @@ def _apply_dark_titlebar() -> None:
             ctypes.byref(value),
             ctypes.sizeof(value),
         )
+        if _ICON_ICO_FILE.is_file():
+            user32 = ctypes.windll.user32
+            image_icon = 1
+            lr_loadfromfile = 0x0010
+            wm_seticon = 0x0080
+            icon_handle = user32.LoadImageW(
+                None,
+                str(_ICON_ICO_FILE),
+                image_icon,
+                0,
+                0,
+                lr_loadfromfile,
+            )
+            if icon_handle:
+                user32.SendMessageW(hwnd, wm_seticon, 0, icon_handle)
+                user32.SendMessageW(hwnd, wm_seticon, 1, icon_handle)
     except Exception:
         pass
 
@@ -204,17 +226,19 @@ def run_desktop(settings: Settings, *, environment: DesktopEnvironment | None = 
         minimized = False
 
     try:
+        initial_width = COMPACT_WIDTH if preferences.compact else preferences.width
+        initial_height = COMPACT_HEIGHT if preferences.compact else preferences.height
         window = webview.create_window(
-            title="L.A.R.P.Y.",
+            title="L.A.R.P.Y. — Personal AI Companion",
             url=str(_INDEX_FILE),
             js_api=bridge,
-            width=preferences.width,
-            height=preferences.height,
+            width=initial_width,
+            height=initial_height,
             x=preferences.x,
             y=preferences.y,
             min_size=(MIN_WIDTH, MIN_HEIGHT),
             resizable=True,
-            background_color="#080b0f",
+            background_color="#070b0f",
             text_select=True,
             zoomable=False,
             on_top=preferences.on_top,
@@ -243,8 +267,11 @@ def run_desktop(settings: Settings, *, environment: DesktopEnvironment | None = 
         if not hotkey_ok and hotkey.error and sys.platform == "win32":
             print(f"L.A.R.P.Y. hotkey warning: {hotkey.error}", file=sys.stderr)
 
+        start_kwargs: dict[str, Any] = {"gui": env.pywebview_gui, "private_mode": True}
+        if _ICON_FILE.is_file():
+            start_kwargs["icon"] = str(_ICON_FILE)
         try:
-            webview.start(gui=env.pywebview_gui, private_mode=True)
+            webview.start(**start_kwargs)
         except Exception as exc:
             raise DesktopError(
                 f"Could not start the desktop window: {exc}. "

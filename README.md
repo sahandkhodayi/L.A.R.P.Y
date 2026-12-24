@@ -95,30 +95,41 @@ larpy --tui      # terminal interface (Textual)
 
 ### Desktop interface
 
-`larpy` launches a compact ~700×520 resizable dark terminal-inspired window on
-Windows using the native pywebview/WebView2 shell:
+`larpy` launches a resizable dark scientific-workstation window (default
+1080×720, minimum 380×460) on Windows using the native pywebview/WebView2 shell:
 
-- Conversation sidebar with new chat, switch, rename, delete, and title/message
-  search.
-- Markdown rendering with locally bundled syntax highlighting and KaTeX math
-  rendering (no CDN or network assets), safe link handling, and copy buttons.
+- **Home command center:** companion identity, connection/system status,
+  recent conversations, quick study/capture actions, and a focused command bar.
+- **Workspace navigation:** Home, Chat, Reader, Library, and Settings views with
+  a responsive sidebar; conversation sidebar with new chat, switch, rename,
+  delete, and backend title/message search.
+- **Chat workspace:** clean message spacing, collapsible Reader page context
+  cards, Markdown with locally bundled syntax highlighting and KaTeX math
+  rendering (no CDN or network assets), safe link handling, code-block copy
+  buttons, per-message copy actions, timestamps, and restrained animations
+  with reduced-motion support.
 - Streaming responses with immediate thinking indicator and Stop button.
 - Multiline composer: `Enter` sends, `Shift+Enter` inserts a newline, `Esc`
   cancels generation while streaming.
 - Model selector (session-only) with provider `/models` discovery, Think toggle
   (disabled unless the active provider/model advertises reasoning support),
-  settings panel with themes, always-on-top toggle, local storage info, and
-  privacy note. The key itself is never shown in the UI and stays in `.env`.
-- Connection diagnostics in Settings: **Test connection** sends a tiny real
-  completion to the active provider/model and distinguishes backend errors,
-  authentication failures, unavailable/invalid models, rate limits, timeouts,
-  and successful replies. Health checks alone never show a connected state.
+  settings workspace with organized Connection / Appearance / Privacy /
+  Shortcuts sections, themes, always-on-top toggle, and local storage info.
+  The key itself is never shown in the UI and stays in `.env`.
+- Connection diagnostics in Settings and Home: **Test connection** sends a tiny
+  real completion to the active provider/model and distinguishes backend
+  errors, authentication failures, unavailable/invalid models, rate limits,
+  timeouts, and successful replies. Health checks alone never show a connected
+  state; permission errors, model changes, and failed completions update the
+  status instead of showing a fake green indicator.
 - Partial replies from failed or cancelled streams stay visible marked
   `partial · not saved` and are never written to SQLite.
 - Global show/hide hotkey (`LARPY_HOTKEY`, default `Ctrl+Shift+Space`), native
   window controls (minimize, maximize, close, resize), and remembered window
   geometry/theme in `desktop.json` alongside the database (default
   `~/.larpy/desktop.json`).
+- **Library:** saved Reader pages listed with OCR metadata, warnings, search,
+  reopen, and safe delete.
 - **Reader · Capture & OCR:**
   - Explicit user-triggered region capture, full-screen capture, image-file
     import, clipboard image paste (`Ctrl+V` while Reader is open), and
@@ -128,10 +139,14 @@ Windows using the native pywebview/WebView2 shell:
     action after reviewing/editing the OCR text.
   - Local CPU OCR with Pix2Text (optional extra) preserves text + LaTeX for
     inline/display formulas, headings/lists, reading order, block confidence,
-    and low-confidence warnings. Install with `pip install -e ".[ocr]"`; no GPU
+    and low-confidence warnings. Recommended CPU-only install:
+    `pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu`
+    then `pip install -e ".[ocr]"` to avoid unnecessary CUDA downloads; no GPU
     or local LLM is required. Recognition does not upload captured images;
     Pix2Text itself may download model weights on first initialization unless
     they are already cached locally.
+  - Image preview with zoom controls (50–300%, double-click toggle), OCR busy
+    indicator/error states, warnings, and retry flow.
   - Editable extracted Markdown/LaTeX with live local KaTeX preview using the
     existing bundled KaTeX assets. Warnings are visible before sending.
   - Study modes: **Explain**, **Math Tutor**, **Solve**, **Notes**, **Quiz**,
@@ -288,18 +303,21 @@ Key design decisions:
 
 ```bash
 pytest
-ruff check src tests api/main.py
-ruff format --check src tests api/main.py
+ruff check src tests api
+ruff format --check src tests api
 mypy
 ```
 
 Tests mock all HTTP calls with `httpx.MockTransport` and use in-memory fake
 providers for the service and UI; they require no API key or network access.
-Desktop tests cover the thread-safe runtime, bridge, preferences, hotkey
-parsing, and local asset checks without needing a GUI. API tests cover CORS,
-key handling/redaction, real connection tests, redirects, `Retry-After`,
-payload limits, compressed SSE decoding, and stream interruption. The same
-checks run in GitHub Actions (`.github/workflows/ci.yml`) on Python 3.12.
+Desktop tests cover the thread-safe runtime, bridge, preferences, search,
+connection diagnostics, model discovery, hotkey parsing, and local asset/DOM-ID
+consistency without needing a GUI. Frontend tests additionally run `node --check`
+on every desktop JS module and the web client module script. API tests cover
+CORS, key handling/redaction, real connection tests, redirects, `Retry-After`,
+payload limits, compressed SSE decoding, and stream interruption. CI runs
+`pytest`, `ruff check`, `ruff format --check`, and `mypy` on Python 3.11 and 3.12
+with Node 20 for frontend syntax checks (`.github/workflows/ci.yml`).
 
 ## Current limitations
 
@@ -337,18 +355,22 @@ checks run in GitHub Actions (`.github/workflows/ci.yml`) on Python 3.12.
   installed by default (they are large). Without `pip install -e ".[ocr]"`, the
   Reader still supports capture/preview/manual editing/saving/chat, but local
   OCR reports an explicit unavailable error. Tests mock the OCR engine. The
-  Pix2Text adapter was checked against the Pix2Text 1.1.7 package API, but real
-  runtime OCR was not executed in this environment because the OCR extra was
-  not installed; first initialization may download model weights unless cached.
-- **Live verification.** On 2026-12-23 the TokenRouter endpoint
+  Pix2Text adapter was checked against the Pix2Text 1.1.7 package API
+  (`from_config`, `recognize(..., file_type="text_formula", return_text=False)`),
+  but real runtime OCR was not executed in this environment: the optional CPU
+  dependency installation was blocked by slow/flaky network/SSL downloads even
+  after installing CPU-only torch/torchvision; first initialization may also
+  download model weights unless cached.
+- **Live verification.** On 2026-12-23/24 the TokenRouter endpoint
   (`https://api.tokenrouter.com/v1`) was smoke-tested directly with the local
   `.env` key (key not printed or logged): the real connection test returned
-  `L.A.R.P.Y. online`, model discovery returned 187 models including
+  `L.A.R.P.Y. online` (model `deepseek-v4.1-flash-1214`, ~4.8 s latency), model
+  discovery returned 187 models including
   `deepseek/deepseek-v4.1-flash-1214-free`, and a streaming completion finished
   with a `stop` reason. The deployed Render API at
   `https://larpy-api.onrender.com/api/health` timed out from this environment,
   so production deployment still needs an account-side redeploy/verification;
-  the GitHub Pages site `https://larpsociety.ir` returned HTTP 200.
+  `https://larpsociety.ir` returned HTTP 200.
 - **Web Reader is informational only.** The hosted browser client cannot run
   local OCR or capture the desktop; its Reader modal explains the desktop
   workflow instead of pretending to process images locally.

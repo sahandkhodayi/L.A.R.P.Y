@@ -88,8 +88,13 @@ Do not confuse TokenRouter with the official DeepSeek API. The gateway's base UR
   from this environment, so production needs an account-side redeploy and
   verification.
 - CI: `.github/workflows/ci.yml` runs `ruff check`, `ruff format --check`,
-  `mypy`, and `pytest` on Python 3.12 with mocked HTTP transports (no API key
-  or paid calls).
+  `mypy`, and `pytest` on Python 3.11 and 3.12 with Node 20 for frontend syntax
+  checks (mocked HTTP transports, no API key or paid calls).
+- Desktop design: graphite/midnight scientific workstation with home command
+  center, Chat/Reader/Library/Settings views, connection diagnostics, model
+  discovery, copy actions, Reader zoom/warnings/library, and honest status
+  indicators. Voice/compact UI scaffolding from concurrent workspace edits is
+  kept hidden at runtime until fully wired; no audio is recorded or uploaded.
 
 ## Development philosophy
 

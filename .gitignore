@@ -26,3 +26,6 @@ htmlcov/
 *.db-shm
 *.sqlite3
 desktop.json
+
+# Rust
+/target/

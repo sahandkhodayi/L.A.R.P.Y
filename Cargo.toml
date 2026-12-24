@@ -1,0 +1,68 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/larpy-core",
+  "crates/larpy-provider",
+  "crates/larpy-storage",
+  "crates/larpy-reader",
+  "crates/larpy-platform",
+  "crates/larpy-voice",
+  "crates/larpy-ui",
+  "crates/larpy-app",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+license = "MIT"
+authors = ["L.A.R.P.Y. contributors"]
+
+[workspace.dependencies]
+async-trait = "0.1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+clap = { version = "4", features = ["derive"] }
+futures-util = "0.3"
+httpdate = "1"
+iced = { version = "0.13", default-features = false, features = [
+  "tiny-skia",
+  "fira-sans",
+  "advanced",
+  "image",
+  "canvas",
+  "tokio",
+] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp"] }
+keyring = { version = "3", default-features = false, features = ["windows-native", "linux-native"] }
+libc = "0.2"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "http2"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "time", "sync", "io-util", "fs", "net"] }
+tokio-stream = "0.1"
+tokio-util = { version = "0.7", features = ["rt"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+zeroize = "1"
+
+# Windows-only native microphone capture (WASAPI). Not built on Linux/WSLg.
+cpal = "0.15"
+
+larpy-core = { path = "crates/larpy-core" }
+larpy-provider = { path = "crates/larpy-provider" }
+larpy-storage = { path = "crates/larpy-storage" }
+larpy-reader = { path = "crates/larpy-reader" }
+larpy-platform = { path = "crates/larpy-platform" }
+larpy-voice = { path = "crates/larpy-voice" }
+larpy-ui = { path = "crates/larpy-ui" }
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1

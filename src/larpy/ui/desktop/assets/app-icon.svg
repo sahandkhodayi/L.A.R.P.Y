@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="L.A.R.P.Y. companion icon">
+  <defs>
+    <radialGradient id="bg" cx="72%" cy="18%" r="88%">
+      <stop offset="0" stop-color="#13242b"/>
+      <stop offset="0.58" stop-color="#0a1016"/>
+      <stop offset="1" stop-color="#070b0f"/>
+    </radialGradient>
+    <linearGradient id="shell" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#243946"/>
+      <stop offset="0.55" stop-color="#152530"/>
+      <stop offset="1" stop-color="#0d1820"/>
+    </linearGradient>
+    <linearGradient id="visor" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#050c11"/>
+      <stop offset="1" stop-color="#0a1d1e"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#a8f4ec"/>
+      <stop offset="0.5" stop-color="#4fd8c8"/>
+      <stop offset="1" stop-color="#2cc3b3"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#4fd8c8" stop-opacity="0.34"/>
+      <stop offset="1" stop-color="#4fd8c8" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="256" height="256" rx="58" fill="url(#bg)"/>
+  <rect x="4" y="4" width="248" height="248" rx="54" fill="none" stroke="#a4c0d0" stroke-opacity="0.14" stroke-width="2"/>
+  <circle cx="128" cy="128" r="104" fill="url(#glow)"/>
+  <g transform="translate(128 128) scale(1.38) translate(-80 -80)">
+    <ellipse cx="80" cy="141" rx="33" ry="6.5" fill="#000" opacity="0.42"/>
+    <circle cx="80" cy="80" r="62" fill="none" stroke="#4fd8c8" stroke-opacity="0.28" stroke-width="1.3" stroke-dasharray="2.2 8.5" stroke-linecap="round"/>
+    <circle cx="80" cy="18" r="3.4" fill="#8ab4ff"/>
+    <g>
+      <rect x="18" y="66" width="16" height="29" rx="8" fill="#162832" stroke="#4fd8c8" stroke-opacity="0.55" stroke-width="1.4"/>
+      <rect x="126" y="66" width="16" height="29" rx="8" fill="#162832" stroke="#4fd8c8" stroke-opacity="0.55" stroke-width="1.4"/>
+      <path d="M80 21 V28" stroke="#4fd8c8" stroke-opacity="0.55" stroke-width="2" stroke-linecap="round"/>
+      <path d="M80 5 L87 13 L80 21 L73 13 Z" fill="url(#accent)"/>
+      <path d="M80 27 C97 27 112 34 121 48 C129 60 134 74 133 88 C132 105 121 118 104 127 C96 131 88 134 80 134 C72 134 64 131 56 127 C39 118 28 105 27 88 C26 74 31 60 39 48 C48 34 63 27 80 27 Z" fill="url(#shell)" stroke="#4fd8c8" stroke-opacity="0.38" stroke-width="1.5"/>
+      <path d="M51 43 C62 34 73 32 86 33 C75 36 64 42 57 52 C52 60 48 69 46 79 C43 65 45 50 51 43 Z" fill="#fff" fill-opacity="0.07"/>
+      <rect x="42" y="60" width="76" height="35" rx="17.5" fill="url(#visor)"/>
+      <rect x="42" y="60" width="76" height="35" rx="17.5" fill="none" stroke="#4fd8c8" stroke-opacity="0.78" stroke-width="1.5"/>
+      <rect x="59" y="70" width="10" height="15" rx="5" fill="url(#accent)"/>
+      <rect x="91" y="70" width="10" height="15" rx="5" fill="url(#accent)"/>
+      <rect x="55" y="67" width="4" height="12" rx="2" fill="#a8f4ec" opacity="0.5"/>
+      <g fill="url(#accent)">
+        <rect x="66" y="111" width="4.5" height="9" rx="2.2"/>
+        <rect x="73.5" y="105" width="4.5" height="18" rx="2.2"/>
+        <rect x="81" y="102" width="4.5" height="24" rx="2.2"/>
+        <rect x="88.5" y="107" width="4.5" height="15" rx="2.2"/>
+      </g>
+      <rect x="68" y="116" width="24" height="4" rx="2" fill="#4fd8c8" opacity="0.75"/>
+    </g>
+  </g>
+</svg>

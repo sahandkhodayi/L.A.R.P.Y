@@ -4,18 +4,53 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import os
+import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-DEFAULT_WIDTH = 700
-DEFAULT_HEIGHT = 520
-MIN_WIDTH = 520
+DEFAULT_WIDTH = 1080
+DEFAULT_HEIGHT = 720
+COMPACT_WIDTH = 380
+COMPACT_HEIGHT = 560
+MIN_WIDTH = 380
 MAX_WIDTH = 2200
-MIN_HEIGHT = 380
+MIN_HEIGHT = 460
 MAX_HEIGHT = 1600
 VALID_THEMES = ("midnight", "phosphor", "amber")
+VALID_VOICE_ENGINES = ("auto", "browser", "local")
+DEFAULT_STT_LANGUAGE = "en-US"
+MIN_TTS_RATE = 0.5
+MAX_TTS_RATE = 2.0
+DEFAULT_TTS_RATE = 1.0
+_MAX_VOICE_NAME_LENGTH = 200
+_LANGUAGE_RE = re.compile(r"^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$")
+
+
+def _validated_rate(value: Any) -> float:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return DEFAULT_TTS_RATE
+    rate = float(value)
+    if not math.isfinite(rate):
+        return DEFAULT_TTS_RATE
+    return round(min(MAX_TTS_RATE, max(MIN_TTS_RATE, rate)), 2)
+
+
+def _validated_language(value: Any) -> str:
+    if not isinstance(value, str):
+        return DEFAULT_STT_LANGUAGE
+    candidate = value.strip()
+    if candidate and _LANGUAGE_RE.match(candidate) and len(candidate) <= 16:
+        return candidate
+    return DEFAULT_STT_LANGUAGE
+
+
+def _validated_voice(value: Any) -> str:
+    if not isinstance(value, str):
+        return ""
+    return value.strip()[:_MAX_VOICE_NAME_LENGTH]
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,18 +63,52 @@ class DesktopSettings:
     y: int | None = None
     on_top: bool = False
     theme: str = "midnight"
+    compact: bool = False
+    voice_enabled: bool = True
+    voice_consent: bool = False
+    auto_speak: bool = False
+    tts_muted: bool = False
+    tts_rate: float = DEFAULT_TTS_RATE
+    tts_voice: str = ""
+    stt_language: str = DEFAULT_STT_LANGUAGE
+    voice_input_engine: str = "auto"
 
     def with_validated_values(self) -> DesktopSettings:
-        width = self.width if MIN_WIDTH <= self.width <= MAX_WIDTH else DEFAULT_WIDTH
-        height = self.height if MIN_HEIGHT <= self.height <= MAX_HEIGHT else DEFAULT_HEIGHT
-        theme = self.theme if self.theme in VALID_THEMES else "midnight"
+        width = (
+            self.width
+            if isinstance(self.width, int)
+            and not isinstance(self.width, bool)
+            and MIN_WIDTH <= self.width <= MAX_WIDTH
+            else DEFAULT_WIDTH
+        )
+        height = (
+            self.height
+            if isinstance(self.height, int)
+            and not isinstance(self.height, bool)
+            and MIN_HEIGHT <= self.height <= MAX_HEIGHT
+            else DEFAULT_HEIGHT
+        )
+        x = self.x if isinstance(self.x, int) and not isinstance(self.x, bool) else None
+        y = self.y if isinstance(self.y, int) and not isinstance(self.y, bool) else None
+        engine = (
+            self.voice_input_engine if self.voice_input_engine in VALID_VOICE_ENGINES else "auto"
+        )
         return DesktopSettings(
             width=width,
             height=height,
-            x=self.x,
-            y=self.y,
+            x=x,
+            y=y,
             on_top=bool(self.on_top),
-            theme=theme,
+            theme=self.theme if self.theme in VALID_THEMES else "midnight",
+            compact=bool(self.compact),
+            voice_enabled=bool(self.voice_enabled),
+            voice_consent=bool(self.voice_consent),
+            auto_speak=bool(self.auto_speak),
+            tts_muted=bool(self.tts_muted),
+            tts_rate=_validated_rate(self.tts_rate),
+            tts_voice=_validated_voice(self.tts_voice),
+            stt_language=_validated_language(self.stt_language),
+            voice_input_engine=engine,
         )
 
 
@@ -70,7 +139,11 @@ class DesktopSettingsStore:
                 return None
             return value
 
+        def _bool_or(value: Any, default: bool) -> bool:
+            return value if isinstance(value, bool) else default
+
         try:
+            defaults = DesktopSettings()
             return DesktopSettings(
                 width=int(payload.get("width", DEFAULT_WIDTH)),
                 height=int(payload.get("height", DEFAULT_HEIGHT)),
@@ -78,6 +151,15 @@ class DesktopSettingsStore:
                 y=_int_or_none(payload.get("y")),
                 on_top=bool(payload.get("on_top", False)),
                 theme=str(payload.get("theme", "midnight")),
+                compact=_bool_or(payload.get("compact"), defaults.compact),
+                voice_enabled=_bool_or(payload.get("voice_enabled"), defaults.voice_enabled),
+                voice_consent=_bool_or(payload.get("voice_consent"), defaults.voice_consent),
+                auto_speak=_bool_or(payload.get("auto_speak"), defaults.auto_speak),
+                tts_muted=_bool_or(payload.get("tts_muted"), defaults.tts_muted),
+                tts_rate=payload.get("tts_rate", defaults.tts_rate),
+                tts_voice=payload.get("tts_voice", defaults.tts_voice),
+                stt_language=payload.get("stt_language", defaults.stt_language),
+                voice_input_engine=payload.get("voice_input_engine", defaults.voice_input_engine),
             ).with_validated_values()
         except (TypeError, ValueError):
             return DesktopSettings()
