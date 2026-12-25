@@ -46,7 +46,7 @@ def test_wsl_snapshot_capture_waits_in_one_sta_powershell_process(
         calls.append(command)
         if command[0] == "powershell.exe":
             assert "-STA" in command
-            assert kwargs["timeout"] == 85
+            assert kwargs["timeout"] == 40
             script = command[-1]
             assert "Start-Process 'ms-screenclip:'" in script
             assert "GetClipboardSequenceNumber" in script
