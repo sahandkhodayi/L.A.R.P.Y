@@ -34,8 +34,6 @@ voice = [
 ]
 ocr = [
     "pix2text>=1.1.7",
-    "torch>=2.5",
-    "torchvision>=0.20",
     "transformers>=4.37",
     "rapidocr>=3.0,<3.10",
 ]
