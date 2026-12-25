@@ -61,13 +61,17 @@ A root `.env` is supported for development. The first-run dialog saves the key t
 
 Reader supports local image import, preview, capture through the platform backend, an editable Markdown/LaTeX text area, local page saving and six study actions: Explain, Math Tutor, Solve, Notes, Quiz and Ask.
 
-The OCR engine is **Pix2Text**, CPU-only and optional:
+The OCR engine is **Pix2Text**, CPU-only and optional. **Do not install `.[ocr]` directly on Linux before installing CPU PyTorch.** Recent PyTorch Linux wheels on the default PyPI index can bundle CUDA 13 and NVIDIA libraries, which are unnecessary for this CPU OCR workflow.
+
+From the activated project virtual environment, run:
 
 ```bash
-python -m pip install -e ".[ocr]"
+bash scripts/install-ocr-cpu.sh
 ```
 
-Pix2Text may download its model weights the first time OCR is used. This is a large optional ML dependency; it is deliberately not installed for ordinary chat. Without the OCR extra, image import/preview/editing and manual text entry still work, while the UI reports that local OCR is unavailable. The base Windows portable artifact currently packages the chat/Qt runtime but does not bundle Pix2Text's ML stack yet.
+The script installs `torch` and `torchvision` from the official CPU-only PyTorch wheel index first, installs the OCR extra second, and verifies that `torch.version.cuda` is `None`. Pix2Text may still download its own recognition model weights the first time OCR is used; those are separate from CUDA runtimes.
+
+Without the OCR extra, image import/preview/editing and manual text entry still work, while the UI reports that local OCR is unavailable. The base Windows portable artifact currently packages the chat/Qt runtime but does not bundle Pix2Text's ML stack yet.
 
 ## Design direction
 
