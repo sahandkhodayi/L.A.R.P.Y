@@ -250,20 +250,86 @@ def test_pix2text_engine_wraps_injected_backend_and_reports_errors(tmp_path: Pat
 def test_pix2text_engine_missing_dependency_has_install_hint(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import builtins
-
-    real_import = builtins.__import__
-
-    def fake_import(name: str, *args: Any, **kwargs: Any) -> Any:
-        if name == "pix2text":
-            raise ImportError("not installed")
-        return real_import(name, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, "__import__", fake_import)
     image = tmp_path / "page.png"
     image.write_bytes(b"fake-image")
+    engine = Pix2TextEngine()
+
+    def missing_dependency(_path: Path):
+        raise OcrUnavailableError(
+            'Pix2Text is not installed. Install the optional local OCR extra: pip install -e ".[ocr]"'
+        )
+
+    monkeypatch.setattr(engine, "_recognize_isolated", missing_dependency)
     with pytest.raises(OcrUnavailableError, match=r"\[ocr\]"):
-        Pix2TextEngine().recognize(image)
+        engine.recognize(image)
+
+
+def test_pix2text_engine_uses_isolated_worker_on_posix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+    import os
+
+    if os.name != "posix":
+        pytest.skip("The isolated worker is used by the Linux/WSL runtime.")
+
+    image = tmp_path / "page.png"
+    image.write_bytes(b"fake-image")
+    command_seen: list[str] = []
+    environment_seen: dict[str, str] = {}
+
+    class FakeProcess:
+        returncode = 0
+
+        def communicate(self, *, timeout: float):
+            assert timeout == 210.0
+            return json.dumps(sample_blocks()), ""
+
+        def poll(self):
+            return 0
+
+    def fake_popen(command, **kwargs):
+        command_seen.extend(command)
+        environment_seen.update(kwargs["env"])
+        return FakeProcess()
+
+    monkeypatch.setattr("larpy.extraction.ocr.subprocess.Popen", fake_popen)
+
+    result = Pix2TextEngine().recognize(image)
+
+    assert list(result) == sample_blocks()
+    assert command_seen[1:3] == ["-m", "larpy.extraction.ocr_worker"]
+    assert command_seen[-1] == str(image)
+    assert environment_seen["OMP_NUM_THREADS"] == "2"
+
+
+def test_pix2text_engine_can_cancel_active_worker(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeProcess:
+        def __init__(self) -> None:
+            self.terminated = False
+            self.returncode = None
+
+        def poll(self):
+            return self.returncode
+
+        def terminate(self) -> None:
+            self.terminated = True
+            self.returncode = -15
+
+        def wait(self, timeout: float | None = None) -> int:
+            return self.returncode or 0
+
+        def kill(self) -> None:
+            self.returncode = -9
+
+    engine = Pix2TextEngine()
+    process = FakeProcess()
+    with engine._process_lock:
+        engine._active_process = process  # type: ignore[assignment]
+
+    engine.cancel()
+
+    assert process.terminated is True
 
 
 def test_wrap_extraction_for_provider_frames_ocr_modes_warnings_and_question() -> None:
