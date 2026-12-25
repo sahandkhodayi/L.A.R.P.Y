@@ -1028,11 +1028,11 @@ class CompanionWindow(QMainWindow):
                 self._ocr_cancel_requested = False
                 self.ocr_cancel_button.setVisible(False)
                 self._configure_ocr_action_buttons()
+                self._set_reader_content(extraction)
                 if self._snapshot_read_button is not None:
                     self._set_button_action(
                         self._snapshot_read_button, "Text ready ✓", None, enabled=False
                     )
-                self._set_reader_content(extraction)
                 extracted_text = str(extraction.get("markdown", "")).strip()
                 if extracted_text:
                     self._pending_snapshot_text = extracted_text
@@ -1375,6 +1375,18 @@ class CompanionWindow(QMainWindow):
                 self._empty_state, 0, Qt.AlignmentFlag.AlignCenter
             )
             self.chat_messages_layout.addStretch(1)
+            active = self._state.get("active_conversation") or {}
+            active_id = active.get("id")
+            if (
+                self._snapshot_attachment_data_url
+                and active_id == self._snapshot_attachment_conversation_id
+            ):
+                self.chat_page_add_snapshot_attachment(
+                    self._snapshot_attachment_data_url,
+                    self._snapshot_attachment_extraction_id,
+                )
+            else:
+                self._scroll_chat_to_bottom()
             return
 
         # Keep a trailing stretch in place before inserting so messages append
