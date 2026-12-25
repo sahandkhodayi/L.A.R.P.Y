@@ -190,11 +190,11 @@ def _find_powershell_executable() -> str:
 
 
 def _capture_windows_region_path(convert_to_wsl: bool = True) -> str | None:
-    """Show an adjustable Windows region overlay and return its crop path in WSL.
+    """Show an adjustable Windows region overlay and return the crop path.
 
-    The overlay is deliberately independent of the Qt window: L.A.R.P.Y. stays
-    hidden while the full Windows desktop is selected and is restored by the UI
-    whether the user captures a region or presses Escape.
+    When called from WSL, convert the Windows temporary path with wslpath. The
+    overlay is independent of Qt: L.A.R.P.Y. stays hidden while selecting and is
+    restored by the UI whether the user captures a region or presses Escape.
     """
     executable = _find_powershell_executable()
     script = r"""
