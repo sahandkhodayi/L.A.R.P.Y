@@ -250,3 +250,12 @@ def test_snapshot_mini_window_is_compact_and_does_not_take_focus() -> None:
 
     mini.close()
     assert app is not None
+
+
+
+def test_capture_restore_reapplies_geometry_without_delayed_reset() -> None:
+    source = inspect.getsource(qt_app.CompanionWindow._restore_after_capture)
+
+    assert "saved_geometry = self._capture_geometry" in source
+    assert "self.setGeometry(saved_geometry)" in source
+    assert "QTimer.singleShot" not in source

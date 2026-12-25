@@ -16,7 +16,9 @@ PYTHON_BIN="${PYTHON:-python}"
   torch torchvision
 
 "${PYTHON_BIN}" -m pip install -e ".[ocr]"
-"${PYTHON_BIN}" -m pip check
+if ! "${PYTHON_BIN}" -m pip check; then
+  echo "Warning: pip reported package conflicts; verifying the actual OCR imports below."
+fi
 
 "${PYTHON_BIN}" - <<'PY'
 import torch

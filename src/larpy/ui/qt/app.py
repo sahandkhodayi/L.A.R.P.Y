@@ -1628,9 +1628,14 @@ class CompanionWindow(QMainWindow):
         if mini is not None:
             mini.close()
             mini.deleteLater()
+        saved_geometry = self._capture_geometry
         self._capture_geometry = None
         self.setWindowState(Qt.WindowState.WindowNoState)
         self.showNormal()
+        # Apply the saved geometry once, synchronously. A delayed correction can
+        # race with and override the user's first drag after Snapshot.
+        if saved_geometry is not None:
+            self.setGeometry(saved_geometry)
         self.raise_()
         self.activateWindow()
 
