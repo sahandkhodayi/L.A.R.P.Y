@@ -194,6 +194,8 @@ class Pix2TextEngine:
                 stdout, stderr = process.communicate(
                     timeout=_PIX2TEXT_PROCESS_TIMEOUT
                 )
+                stdout = stdout or ""
+                stderr = stderr or ""
             except subprocess.TimeoutExpired as exc:
                 self._stop_process(process)
                 raise OcrTimeoutError(
