@@ -838,9 +838,17 @@ class CompanionWindow(QMainWindow):
         elif name == "test_connection":
             self.test_connection_button.setEnabled(True)
             success = result.get("status") == "ok" or bool(result.get("success", result.get("ok", False)))
-            message = result.get("message") or result.get("detail") or (
-                "Provider connection succeeded." if success else "Provider connection failed."
-            )
+            if success:
+                message = (
+                    f"Connected to {result.get('model', self.settings.model)} "
+                    f"in {result.get('latency_ms', '?')} ms."
+                )
+            else:
+                message = (
+                    result.get("message")
+                    or result.get("detail")
+                    or "Provider connection failed."
+                )
             self.connection_feedback.setText(str(message))
             self.connection_feedback.setStyleSheet(
                 f"color:{PALETTE['accent'] if success else PALETTE['danger']};"
@@ -881,8 +889,7 @@ class CompanionWindow(QMainWindow):
         self.chat_model_label.setText(str(payload.get("model", self.settings.model)))
         self._render_recent(payload.get("conversations", []))
         messages = payload.get("messages", [])
-        if messages:
-            self.chat_page_render(messages)
+        self.chat_page_render(messages)
 
     def _render_recent(self, conversations: list[dict[str, Any]]) -> None:
         while self.recent_layout.count():
