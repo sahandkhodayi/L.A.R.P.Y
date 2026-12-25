@@ -250,8 +250,8 @@ class Pix2TextEngine:
     def cancel(self) -> None:
         """Terminate the active OCR process, including a request not yet spawned."""
         with self._process_lock:
-            if not self._request_active:
-                return
+            # Latch cancellation even if the OCR coroutine has not reached
+            # begin_request yet. begin_request consumes this flag and aborts.
             self._cancel_requested.set()
             process = self._active_process
         if process is not None and process.poll() is None:
