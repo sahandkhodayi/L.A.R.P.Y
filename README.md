@@ -72,7 +72,7 @@ bash scripts/install-ocr-cpu.sh
 
 The script installs `torch` and `torchvision` from the official CPU-only PyTorch wheel index first, installs the OCR extra second, and verifies that `torch.version.cuda` is `None`. Pix2Text may still download its own recognition model weights the first time **Read text** is used; those are separate from CUDA runtimes.
 
-Without the OCR extra, Snapshot capture/preview and manual text entry still work, while the attachment reports that local OCR is unavailable. The base Windows portable artifact currently packages the chat/Qt runtime but does not bundle Pix2Text's ML stack yet.
+Without the OCR extra, Snapshot capture/preview and manual text entry still work; the attachment offers **Install OCR (CPU)** instead of pretending local reading is available. The base Windows portable artifact currently packages the chat/Qt runtime but does not bundle Pix2Text's ML stack yet.
 
 ## Design direction
 
