@@ -143,16 +143,16 @@ def _record_exception(context: str, exc: BaseException) -> str:
     try:
         log_path.parent.mkdir(parents=True, exist_ok=True)
         with log_path.open("a", encoding="utf-8") as log_file:
-            log_file.write(f"\\n--- {context}: {summary} ---\\n")
+            log_file.write(f"\n--- {context}: {summary} ---\n")
             log_file.write(formatted)
-            if not formatted.endswith("\\n"):
-                log_file.write("\\n")
-        return f"{summary}\\n\\nFull traceback saved to:\\n{log_path}"
+            if not formatted.endswith("\n"):
+                log_file.write("\n")
+        return f"{summary}\n\nFull traceback saved to:\n{log_path}"
     except OSError as log_error:
         print(f"{context}: {summary}", file=sys.stderr)
         print(formatted, file=sys.stderr)
         print(f"Could not write the error log: {log_error}", file=sys.stderr)
-        return f"{summary}\\n\\nThe full traceback could not be saved; run L.A.R.P.Y. from a terminal."
+        return f"{summary}\n\nThe full traceback could not be saved; run L.A.R.P.Y. from a terminal."
 
 
 def _write_user_api_key(api_key: str) -> Path:
