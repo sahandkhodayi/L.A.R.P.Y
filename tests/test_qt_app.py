@@ -84,7 +84,7 @@ def test_native_windows_snapshot_keeps_the_windows_image_path(monkeypatch) -> No
         assert command[0] == "powershell.exe"
         assert "-STA" in command
         return qt_app.subprocess.CompletedProcess(
-            command, 0, stdout=windows_path + "\\n", stderr=""
+            command, 0, stdout=windows_path + "\n", stderr=""
         )
 
     monkeypatch.setattr(qt_app.subprocess, "run", fake_run)
@@ -99,7 +99,7 @@ def test_wsl_snapshot_capture_escape_is_a_clean_cancel(monkeypatch) -> None:
         qt_app.subprocess,
         "run",
         lambda command, **kwargs: qt_app.subprocess.CompletedProcess(
-            command, 0, stdout="CANCELLED\\n", stderr=""
+            command, 0, stdout="CANCELLED\n", stderr=""
         ),
     )
 
