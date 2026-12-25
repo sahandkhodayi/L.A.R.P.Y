@@ -189,80 +189,274 @@ def _find_powershell_executable() -> str:
     )
 
 
-def _capture_wsl_snapshot_path() -> str:
-    """Capture a region with Snipping Tool and return its path inside WSL."""
+def _capture_wsl_snapshot_path() -> str | None:
+    """Show an adjustable Windows region overlay and return its crop path in WSL.
+
+    The overlay is deliberately independent of the Qt window: L.A.R.P.Y. stays
+    hidden while the full Windows desktop is selected and is restored by the UI
+    whether the user captures a region or presses Escape.
+    """
     executable = _find_powershell_executable()
     script = r"""
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
-Add-Type -TypeDefinition @'
-using System.Runtime.InteropServices;
-public static class LarpyClipboardSequence {
-    [DllImport("user32.dll")]
-    public static extern uint GetClipboardSequenceNumber();
+
+$screen = [Windows.Forms.SystemInformation]::VirtualScreen
+if ($screen.Width -lt 100 -or $screen.Height -lt 100) {
+    throw 'Windows did not report a usable virtual desktop.'
 }
-'@
-$before = [LarpyClipboardSequence]::GetClipboardSequenceNumber()
-Start-Process 'ms-screenclip:'
-$deadline = [DateTime]::UtcNow.AddSeconds(30)
-while ([DateTime]::UtcNow -lt $deadline) {
-    Start-Sleep -Milliseconds 250
-    $current = [LarpyClipboardSequence]::GetClipboardSequenceNumber()
-    if ($current -ne $before) {
-        try {
-            $image = [Windows.Forms.Clipboard]::GetImage()
-            if ($null -ne $image) {
-                $path = Join-Path $env:TEMP (
-                    'larpy-snapshot-' + [Guid]::NewGuid().ToString('N') + '.png'
-                )
-                $image.Save($path, [Drawing.Imaging.ImageFormat]::Png)
-                $image.Dispose()
-                [Console]::WriteLine($path)
-                exit 0
-            }
-        } catch {
-            # Clipboard image data can be rendered lazily; retry on the next tick.
+
+$script:selection = [Drawing.Rectangle]::Empty
+$script:initialSelection = [Drawing.Rectangle]::Empty
+$script:dragStart = [Drawing.Point]::Empty
+$script:dragMode = 'none'
+$script:confirmed = $false
+$script:cancelled = $false
+$handleRadius = 9
+$form = New-Object Windows.Forms.Form
+$form.FormBorderStyle = [Windows.Forms.FormBorderStyle]::None
+$form.StartPosition = [Windows.Forms.FormStartPosition]::Manual
+$form.Bounds = $screen
+$form.TopMost = $true
+$form.ShowInTaskbar = $false
+$form.KeyPreview = $true
+$form.AutoScaleMode = [Windows.Forms.AutoScaleMode]::None
+$form.BackColor = [Drawing.Color]::FromArgb(18, 15, 24)
+$form.Opacity = 0.76
+$form.Cursor = [Windows.Forms.Cursors]::Cross
+$form.DoubleBuffered = $true
+
+$form.Add_Paint({
+    param($sender, $eventArgs)
+    $graphics = $eventArgs.Graphics
+    $graphics.SmoothingMode = [Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $hint = 'DRAG TO SELECT  ·  INSIDE TO MOVE  ·  EDGES TO RESIZE  ·  ENTER TO CAPTURE  ·  ESC TO CANCEL'
+    $font = New-Object Drawing.Font('Segoe UI', 10, [Drawing.FontStyle]::Bold)
+    $hintBrush = New-Object Drawing.SolidBrush([Drawing.Color]::White)
+    $hintBack = New-Object Drawing.SolidBrush([Drawing.Color]::FromArgb(205, 20, 17, 28))
+    $hintSize = $graphics.MeasureString($hint, $font)
+    $hintRect = [Drawing.RectangleF]::new(
+        [Math]::Max(12, ($sender.ClientSize.Width - $hintSize.Width) / 2 - 14),
+        16,
+        $hintSize.Width + 28,
+        $hintSize.Height + 16
+    )
+    $graphics.FillRoundedRectangle = $null
+    $graphics.FillRectangle($hintBack, $hintRect)
+    $graphics.DrawString($hint, $font, $hintBrush, ($hintRect.X + 14), ($hintRect.Y + 8))
+
+    if ($script:selection.Width -gt 0 -and $script:selection.Height -gt 0) {
+        $selectionBrush = New-Object Drawing.SolidBrush([Drawing.Color]::FromArgb(38, 190, 166, 255))
+        $outline = New-Object Drawing.Pen([Drawing.Color]::FromArgb(255, 222, 211, 255), 2)
+        $handleFill = New-Object Drawing.SolidBrush([Drawing.Color]::White)
+        $handleLine = New-Object Drawing.Pen([Drawing.Color]::FromArgb(255, 55, 43, 72), 1)
+        $rect = $script:selection
+        $graphics.FillRectangle($selectionBrush, $rect)
+        $graphics.DrawRectangle($outline, $rect)
+        $points = @(
+            [Drawing.Point]::new($rect.Left, $rect.Top),
+            [Drawing.Point]::new([int]($rect.Left + $rect.Width / 2), $rect.Top),
+            [Drawing.Point]::new($rect.Right, $rect.Top),
+            [Drawing.Point]::new($rect.Left, [int]($rect.Top + $rect.Height / 2)),
+            [Drawing.Point]::new($rect.Right, [int]($rect.Top + $rect.Height / 2)),
+            [Drawing.Point]::new($rect.Left, $rect.Bottom),
+            [Drawing.Point]::new([int]($rect.Left + $rect.Width / 2), $rect.Bottom),
+            [Drawing.Point]::new($rect.Right, $rect.Bottom)
+        )
+        foreach ($point in $points) {
+            $handle = [Drawing.Rectangle]::new(
+                ($point.X - 5), ($point.Y - 5), 10, 10
+            )
+            $graphics.FillRectangle($handleFill, $handle)
+            $graphics.DrawRectangle($handleLine, $handle)
         }
+        $selectionBrush.Dispose()
+        $outline.Dispose()
+        $handleFill.Dispose()
+        $handleLine.Dispose()
     }
+    $font.Dispose()
+    $hintBrush.Dispose()
+    $hintBack.Dispose()
+})
+
+$form.Add_MouseDown({
+    param($sender, $eventArgs)
+    if ($eventArgs.Button -ne [Windows.Forms.MouseButtons]::Left) { return }
+    $script:dragStart = $eventArgs.Location
+    $script:initialSelection = $script:selection
+    $rect = $script:selection
+    if ($rect.Width -gt 0 -and $rect.Height -gt 0) {
+        $withinY = $eventArgs.Y -ge ($rect.Top - $handleRadius) -and $eventArgs.Y -le ($rect.Bottom + $handleRadius)
+        $withinX = $eventArgs.X -ge ($rect.Left - $handleRadius) -and $eventArgs.X -le ($rect.Right + $handleRadius)
+        $nearLeft = $withinY -and ([Math]::Abs($eventArgs.X - $rect.Left) -le $handleRadius)
+        $nearRight = $withinY -and ([Math]::Abs($eventArgs.X - $rect.Right) -le $handleRadius)
+        $nearTop = $withinX -and ([Math]::Abs($eventArgs.Y - $rect.Top) -le $handleRadius)
+        $nearBottom = $withinX -and ([Math]::Abs($eventArgs.Y - $rect.Bottom) -le $handleRadius)
+        if ($nearLeft -or $nearRight -or $nearTop -or $nearBottom) {
+            $mode = ''
+            if ($nearLeft) { $mode += 'L' }
+            if ($nearRight) { $mode += 'R' }
+            if ($nearTop) { $mode += 'T' }
+            if ($nearBottom) { $mode += 'B' }
+            $script:dragMode = $mode
+        } elseif ($rect.Contains($eventArgs.Location)) {
+            $script:dragMode = 'move'
+        } else {
+            $script:dragMode = 'draw'
+            $script:selection = [Drawing.Rectangle]::new($eventArgs.X, $eventArgs.Y, 0, 0)
+        }
+    } else {
+        $script:dragMode = 'draw'
+        $script:selection = [Drawing.Rectangle]::new($eventArgs.X, $eventArgs.Y, 0, 0)
+    }
+    $sender.Invalidate()
+})
+
+$form.Add_MouseMove({
+    param($sender, $eventArgs)
+    $rect = $script:selection
+    if ($script:dragMode -eq 'none') {
+        if ($rect.Width -gt 0 -and $rect.Height -gt 0) {
+            $withinY = $eventArgs.Y -ge ($rect.Top - $handleRadius) -and $eventArgs.Y -le ($rect.Bottom + $handleRadius)
+            $withinX = $eventArgs.X -ge ($rect.Left - $handleRadius) -and $eventArgs.X -le ($rect.Right + $handleRadius)
+            $left = $withinY -and ([Math]::Abs($eventArgs.X - $rect.Left) -le $handleRadius)
+            $right = $withinY -and ([Math]::Abs($eventArgs.X - $rect.Right) -le $handleRadius)
+            $top = $withinX -and ([Math]::Abs($eventArgs.Y - $rect.Top) -le $handleRadius)
+            $bottom = $withinX -and ([Math]::Abs($eventArgs.Y - $rect.Bottom) -le $handleRadius)
+            if (($left -and $top) -or ($right -and $bottom)) {
+                $sender.Cursor = [Windows.Forms.Cursors]::SizeNWSE
+            } elseif (($right -and $top) -or ($left -and $bottom)) {
+                $sender.Cursor = [Windows.Forms.Cursors]::SizeNESW
+            } elseif ($left -or $right) {
+                $sender.Cursor = [Windows.Forms.Cursors]::SizeWE
+            } elseif ($top -or $bottom) {
+                $sender.Cursor = [Windows.Forms.Cursors]::SizeNS
+            } elseif ($rect.Contains($eventArgs.Location)) {
+                $sender.Cursor = [Windows.Forms.Cursors]::SizeAll
+            } else {
+                $sender.Cursor = [Windows.Forms.Cursors]::Cross
+            }
+        }
+        return
+    }
+
+    $dx = $eventArgs.X - $script:dragStart.X
+    $dy = $eventArgs.Y - $script:dragStart.Y
+    $initial = $script:initialSelection
+    if ($script:dragMode -eq 'draw') {
+        $left = [Math]::Min($script:dragStart.X, $eventArgs.X)
+        $top = [Math]::Min($script:dragStart.Y, $eventArgs.Y)
+        $width = [Math]::Abs($dx)
+        $height = [Math]::Abs($dy)
+        $script:selection = [Drawing.Rectangle]::new($left, $top, $width, $height)
+    } elseif ($script:dragMode -eq 'move') {
+        $script:selection = [Drawing.Rectangle]::new(
+            ($initial.Left + $dx), ($initial.Top + $dy), $initial.Width, $initial.Height
+        )
+    } else {
+        $left = $initial.Left
+        $right = $initial.Right
+        $top = $initial.Top
+        $bottom = $initial.Bottom
+        if ($script:dragMode.Contains('L')) { $left = [Math]::Min($initial.Right - 24, ($initial.Left + $dx)) }
+        if ($script:dragMode.Contains('R')) { $right = [Math]::Max($initial.Left + 24, ($initial.Right + $dx)) }
+        if ($script:dragMode.Contains('T')) { $top = [Math]::Min($initial.Bottom - 24, ($initial.Top + $dy)) }
+        if ($script:dragMode.Contains('B')) { $bottom = [Math]::Max($initial.Top + 24, ($initial.Bottom + $dy)) }
+        $script:selection = [Drawing.Rectangle]::FromLTRB($left, $top, $right, $bottom)
+    }
+    $sender.Invalidate()
+})
+
+$form.Add_MouseUp({
+    param($sender, $eventArgs)
+    if ($eventArgs.Button -eq [Windows.Forms.MouseButtons]::Left) {
+        if ($script:dragMode -eq 'draw' -and (
+            $script:selection.Width -lt 24 -or $script:selection.Height -lt 24
+        )) {
+            $script:selection = [Drawing.Rectangle]::Empty
+        }
+        $script:dragMode = 'none'
+        $sender.Invalidate()
+    }
+})
+
+$form.Add_KeyDown({
+    param($sender, $eventArgs)
+    if ($eventArgs.KeyCode -eq [Windows.Forms.Keys]::Escape) {
+        $script:cancelled = $true
+        $sender.Close()
+        $eventArgs.Handled = $true
+    } elseif ($eventArgs.KeyCode -eq [Windows.Forms.Keys]::Enter) {
+        if ($script:selection.Width -ge 24 -and $script:selection.Height -ge 24) {
+            $script:confirmed = $true
+            $sender.Close()
+        }
+        $eventArgs.Handled = $true
+    }
+})
+$form.Add_Shown({ $form.Activate() })
+try {
+    [void]$form.ShowDialog()
+} finally {
+    $form.Dispose()
 }
-exit 124
+
+if (-not $script:confirmed -or $script:cancelled) {
+    [Console]::WriteLine('CANCELLED')
+    exit 0
+}
+
+Start-Sleep -Milliseconds 120
+$bitmap = New-Object Drawing.Bitmap($script:selection.Width, $script:selection.Height)
+$graphics = [Drawing.Graphics]::FromImage($bitmap)
+try {
+    $sourceX = $screen.Left + $script:selection.Left
+    $sourceY = $screen.Top + $script:selection.Top
+    $graphics.CopyFromScreen($sourceX, $sourceY, 0, 0, $bitmap.Size)
+    $path = Join-Path $env:TEMP (
+        'larpy-snapshot-' + [Guid]::NewGuid().ToString('N') + '.png'
+    )
+    $bitmap.Save($path, [Drawing.Imaging.ImageFormat]::Png)
+    [Console]::WriteLine($path)
+} finally {
+    $graphics.Dispose()
+    $bitmap.Dispose()
+}
 """
     try:
         result = subprocess.run(
             [executable, "-NoLogo", "-NoProfile", "-NonInteractive", "-STA", "-Command", script],
             capture_output=True,
             text=True,
-            timeout=40,
+            timeout=300,
             check=False,
         )
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(
-            "Windows Snipping Tool did not return a screenshot. Try Snapshot again."
+            "The region selector timed out. L.A.R.P.Y. will return; try Snapshot again."
         ) from exc
     except OSError as exc:
         raise RuntimeError(
-            "WSL could not start Windows PowerShell. Check Windows process interop."
+            "WSL could not start the Windows region selector. Check Windows process interop."
         ) from exc
 
-    if result.returncode == 124:
-        raise RuntimeError(
-            "No screenshot was received. Select a region in Snipping Tool, "
-            "or press Esc to cancel, then try again."
-        )
     if result.returncode != 0:
         detail = result.stderr.strip() or result.stdout.strip()
         raise RuntimeError(
-            f"Windows Snipping Tool failed (exit {result.returncode}). {detail}"
+            f"Windows region selector failed (exit {result.returncode}). {detail}"
         )
 
     windows_path = next(
         (line.strip() for line in reversed(result.stdout.splitlines()) if line.strip()),
         "",
     )
+    if windows_path == "CANCELLED":
+        return None
     if not windows_path:
         raise RuntimeError(
-            "Snipping Tool closed without returning an image. Select a region and retry."
+            "The region selector closed without returning an image. Try Snapshot again."
         )
 
     try:
@@ -282,7 +476,6 @@ exit 124
             "Windows returned a screenshot path, but WSL cannot access the saved image."
         )
     return image_path
-
 
 def _build_runtime(settings: Settings) -> DesktopRuntime:
     info = RuntimeInfo(
@@ -827,6 +1020,11 @@ class CompanionWindow(QMainWindow):
             else:
                 self._set_status("READY")
         elif name == "wsl_snip_capture":
+            if not result:
+                self._restore_after_capture()
+                self._set_status("SNAPSHOT CANCELLED")
+                self._set_reader_status("Snapshot cancelled. Nothing was saved.")
+                return
             image_path = str(result)
             self._run_task(
                 "windows_snip_import",
