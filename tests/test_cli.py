@@ -163,32 +163,20 @@ def test_headless_desktop_launch_fails_clearly_without_pretending(
     capsys: pytest.CaptureFixture[str],
     argv: list[str],
 ) -> None:
-    import larpy.ui.desktop.platform_support as platform_support
+    from larpy.ui.qt import app as qt_app
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("LARPY_API_KEY", "test-secret-value")
     monkeypatch.setenv("LARPY_DB_PATH", str(tmp_path / "larpy.db"))
-    headless = platform_support.DesktopEnvironment(
-        platform="linux",
-        is_wsl=False,
-        wslg=False,
-        display_server="none",
-        backend=None,
-        backend_label="No graphical display",
-        available=False,
-        reason="No graphical display detected.",
-        install_hint='pip install -e ".[linux-desktop]"',
-        global_hotkey_supported=False,
-        global_hotkey_reason="Global hotkeys are unavailable.",
-        notes=(),
-    )
-    monkeypatch.setattr(platform_support, "probe_desktop_environment", lambda: headless)
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.setattr(qt_app, "_has_graphical_display", lambda: False)
 
     code = main(argv)
 
     captured = capsys.readouterr()
     assert code == 1
-    assert "Desktop UI unavailable: No graphical display detected." in captured.err
-    assert "linux-desktop" in captured.err
+    assert "no graphical display detected" in captured.err
     assert "larpy --tui" in captured.err
+    assert "test-secret-value" not in captured.err + captured.out
     assert captured.out == ""
