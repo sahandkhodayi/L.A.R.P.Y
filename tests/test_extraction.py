@@ -277,6 +277,35 @@ def test_ocr_worker_distinguishes_missing_pix2text_package(
     assert "Pix2Text package is not installed" in capsys.readouterr().err
 
 
+
+def test_ocr_worker_reports_missing_torch_dependency(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import builtins
+    import sys
+    from types import ModuleType
+
+    pix2text_module = ModuleType("pix2text")
+    monkeypatch.setitem(sys.modules, "pix2text", pix2text_module)
+    monkeypatch.setattr("importlib.util.find_spec", lambda _name: object())
+    original_import = builtins.__import__
+
+    def fail_torch_import(name, *args, **kwargs):
+        if name == "torch":
+            raise ModuleNotFoundError("No module named 'torch'", name="torch")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", fail_torch_import)
+
+    result = ocr_worker.main([str(tmp_path / "page.png")])
+    error = capsys.readouterr().err
+
+    assert result == 11
+    assert "runtime dependency is missing" not in error
+    assert "runtime dependency is missing" not in error.lower()
+    assert "torch" in error.lower()
+
+
 def test_ocr_worker_reports_missing_transitive_dependency(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
