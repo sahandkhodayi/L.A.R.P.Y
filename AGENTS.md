@@ -4,10 +4,10 @@ L.A.R.P.Y. is a **native desktop AI companion**, not a website or a chatbot temp
 
 ## Product direction
 
-- **Small desktop companion.** Default to a compact floating window, never a full-screen dashboard. Keep an expanded workspace available, but make the compact view feel intentional.
-- **Not just chat.** Home should lead with the Reader/workbench. Chat is one tool. Preserve the Reader's central promise: capture/import a textbook page, formula, screenshot or error; show a local preview; extract text/LaTeX locally; let the user correct it; then explicitly send reviewed text to the model.
+- **Small desktop companion.** Default to a compact floating window, never a full-screen dashboard or multi-card workbench. Open directly into chat; keep an expanded workspace available only when useful.
+- **Chat plus useful study tools.** Chat is the main surface. Keep Snapshot one click away for screen capture or image import, local preview, OCR/math extraction and explicit sending of reviewed text. Put quick study actions (explain, plan, notes, quiz, flashcards, break a task into steps) in a compact Tools menu beside the composer. Prefer small, useful actions over new dashboards or sections.
 - **Native UI only.** Use PySide6 Qt Widgets, QPainter and native platform APIs. No WebView, PyQtWebEngine, PySide6-WebEngine, Electron, Tauri, browser frontend, remote UI or hosted web app for the desktop product.
-- **Distinct identity.** L.A.R.P.Y. has an original orbital-lens/assistant identity. Do not replace it with a generic robot head, emoji mascot, gradient blob, stock AI illustrations or default chatbot components. Keep the visual language restrained and coherent.
+- **Visual identity.** Use a clean L.A.R.P.Y. wordmark and a black/charcoal palette with restrained violet accents. Do not add an orb, onion-like shape, animated mascot, robot head, emoji character, gradient blob, stock illustration or decorative hero graphic. Keep the UI compact, calm and tool-focused.
 - **Voice is out of scope for now.** Do not add microphone capture, speech recognition or TTS until the user explicitly brings voice back.
 - **Cloud inference only.** No local LLM, GPU requirement or model download for chat. Use the existing OpenAI-compatible provider adapter and keep the provider settings configurable.
 - **Do not break the existing service layer.** Reuse `ConversationService`, `DesktopRuntime`, `ReaderService`, `SQLiteConversationStore`, capture/OCR modules and provider adapter. Do not rebuild a second networking or persistence stack in the UI.
@@ -47,7 +47,7 @@ L.A.R.P.Y. is a **native desktop AI companion**, not a website or a chatbot temp
 
 ## Architecture
 
-- `src/larpy/ui/qt/app.py`: native Qt widgets, theme, mascot, navigation, first-run key dialog and UI-to-runtime actions.
+- `src/larpy/ui/qt/app.py`: native Qt widgets, chat-first layout, Snapshot and study tools, theme, first-run key dialog and UI-to-runtime actions.
 - `src/larpy/ui/desktop/controller.py`: `DesktopRuntime`, background asyncio event-loop thread, streaming callbacks, Reader and history operations. Keep network I/O off the Qt GUI thread; use Qt worker threads for blocking wrappers.
 - `src/larpy/conversation/`: orchestration, prompt building, local conversation state and streaming lifecycle.
 - `src/larpy/providers/`: OpenAI-compatible/TokenRouter HTTP adapter, SSE parsing, response/error redaction and connection diagnostics.
