@@ -222,8 +222,9 @@ $form.TopMost = $true
 $form.ShowInTaskbar = $false
 $form.KeyPreview = $true
 $form.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::None
-$form.BackColor = [System.Drawing.Color]::FromArgb(18, 15, 24)
-$form.Opacity = 0.76
+$form.BackColor = [System.Drawing.Color]::Fuchsia
+$form.TransparencyKey = [System.Drawing.Color]::Fuchsia
+$form.Opacity = 1.0
 $form.Cursor = [System.Windows.Forms.Cursors]::Cross
 
 $form.Add_Paint({
@@ -245,12 +246,10 @@ $form.Add_Paint({
     $graphics.DrawString($hint, $font, $hintBrush, ($hintRect.X + 14), ($hintRect.Y + 8))
 
     if ($script:selection.Width -gt 0 -and $script:selection.Height -gt 0) {
-        $selectionBrush = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(38, 190, 166, 255))
         $outline = [System.Drawing.Pen]::new([System.Drawing.Color]::FromArgb(255, 222, 211, 255), 2)
         $handleFill = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::White)
         $handleLine = [System.Drawing.Pen]::new([System.Drawing.Color]::FromArgb(255, 55, 43, 72), 1)
         $rect = $script:selection
-        $graphics.FillRectangle($selectionBrush, $rect)
         $graphics.DrawRectangle($outline, $rect)
         $points = @(
             [System.Drawing.Point]::new($rect.Left, $rect.Top),
@@ -269,7 +268,6 @@ $form.Add_Paint({
             $graphics.FillRectangle($handleFill, $handle)
             $graphics.DrawRectangle($handleLine, $handle)
         }
-        $selectionBrush.Dispose()
         $outline.Dispose()
         $handleFill.Dispose()
         $handleLine.Dispose()
@@ -692,8 +690,10 @@ class CompanionWindow(QMainWindow):
         layout.setSpacing(8)
         brand = QLabel("L.A.R.P.Y.")
         brand.setObjectName("brand")
+        brand.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.status_label = QLabel("STARTING")
         self.status_label.setObjectName("status")
+        self.status_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         layout.addWidget(brand)
         layout.addSpacing(8)
         layout.addWidget(self.status_label)
@@ -723,6 +723,7 @@ class CompanionWindow(QMainWindow):
         layout.addWidget(close)
         bar.mousePressEvent = self._topbar_mouse_press  # type: ignore[method-assign]
         bar.mouseMoveEvent = self._topbar_mouse_move  # type: ignore[method-assign]
+        bar.mouseReleaseEvent = self._topbar_mouse_release  # type: ignore[method-assign]
         return bar
 
     def _build_chat_page(self) -> QWidget:
@@ -1029,6 +1030,9 @@ class CompanionWindow(QMainWindow):
                 self._set_reader_status("Snapshot cancelled. Nothing was saved.")
                 return
             image_path = str(result)
+            self._restore_after_capture()
+            self._set_status("IMPORTING SNAPSHOT")
+            self._set_reader_status("Screenshot captured · adding it to Chat…")
             self._run_task(
                 "windows_snip_import",
                 lambda: self.runtime.import_image_path(image_path),
@@ -1174,7 +1178,7 @@ class CompanionWindow(QMainWindow):
                     "assistant", f"Screenshot captured, but local reading failed: {message}"
                 )
         elif name == "windows_snip_import":
-            if self._capture_geometry is not None:
+            if not self.isVisible():
                 self._restore_after_capture()
             self._set_status("SNAPSHOT FAILED")
             self.chat_page_add_bubble("assistant", f"Screenshot import failed: {message}")
@@ -1576,21 +1580,24 @@ class CompanionWindow(QMainWindow):
         )
 
     def _restore_after_capture(self) -> None:
+        self._drag_offset = None
         self.snapshot_button.setEnabled(True)
         self.capture_button.setEnabled(True)
         saved_geometry = self._capture_geometry
-        self.show()
+        self.setWindowState(Qt.WindowState.WindowNoState)
+        self.showNormal()
         if saved_geometry is not None:
             self.setGeometry(saved_geometry)
 
             def restore_geometry(geometry=saved_geometry) -> None:
-                if self.isVisible():
+                if self.isVisible() and not self.isMinimized():
                     self.setGeometry(geometry)
 
-            # Some WSLg compositors re-center frameless windows after remapping.
-            # Reapply the captured geometry after the show/activation cycle settles.
-            QTimer.singleShot(0, restore_geometry)
-            QTimer.singleShot(120, restore_geometry)
+            # WSLg may remap a hidden XWayland window asynchronously. Reapply the
+            # original geometry after the window is mapped, without keeping any
+            # pointer/drag state from before the screenshot.
+            for delay in (0, 120, 350, 700):
+                QTimer.singleShot(delay, restore_geometry)
         self._capture_geometry = None
         self.raise_()
         self.activateWindow()
@@ -1758,6 +1765,10 @@ class CompanionWindow(QMainWindow):
     def _topbar_mouse_move(self, event: Any) -> None:
         if self._drag_offset is not None and event.buttons() & Qt.MouseButton.LeftButton:
             self.move(event.globalPosition().toPoint() - self._drag_offset)
+
+    def _topbar_mouse_release(self, event: Any) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag_offset = None
 
     def closeEvent(self, event: Any) -> None:  # noqa: N802 - Qt override
         if self._allow_close:
