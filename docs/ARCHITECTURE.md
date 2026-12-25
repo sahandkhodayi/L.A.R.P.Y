@@ -6,9 +6,9 @@ The active desktop app is a native **PySide6 / Qt Widgets** application. The Rus
 
 ```text
 Qt Widgets UI (main / GUI thread)
-  ├─ Home: Reader-first desktop workbench, recent local sessions
-  ├─ Chat: native message bubbles, Markdown, streaming and cancellation
-  ├─ Reader: capture/import, image preview, OCR/LaTeX editor, study actions
+  ├─ Chat: default landing page, history, Markdown, streaming and cancellation
+  ├─ Snapshot: capture/import, image preview, OCR/LaTeX editor, study actions
+  ├─ Study tools: composer menu for explanations, plans, notes, quizzes and flashcards
   └─ Settings: API key, model connection diagnostics, privacy information
         │
         ├── Qt worker pool ── blocking facade calls / file pickers / OCR
@@ -29,9 +29,9 @@ The Qt UI never calls the TokenRouter endpoint itself. It calls the existing `De
 ## Native UI
 
 - Qt Widgets only: no embedded browser, WebView, HTML/CSS/JavaScript frontend, Electron or Tauri.
-- Compact floating default window (approximately 456×740) with expanded workspace toggle, drag-to-move top bar, minimize/close and always-on-top control.
-- Home opens on the Reader/workbench. Chat is a secondary tool rather than the whole product.
-- Palette: dark graphite surfaces, restrained chartreuse accent, small copper details and clear contrast. The original orbital-lens mascot is drawn with QPainter; it is not a stock robot or remote image.
+- Compact floating default window (approximately 420×640) with an expand toggle, drag-to-move top bar, minimize/close and always-on-top control.
+- Open directly into Chat. Snapshot is a supporting tool; the chat composer exposes a small Study Tools menu.
+- Palette: near-black surfaces with restrained violet accents. Use the L.A.R.P.Y. wordmark only; no orb, mascot, dashboard or decorative hero illustration.
 - UI states include starting/ready/thinking/stopped/API error and Reader status. Do not invent completion while a background request is pending.
 - Voice has intentionally been removed from the current UI.
 
