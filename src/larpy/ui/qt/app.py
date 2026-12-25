@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import os
+import shutil
 import subprocess
 import sys
 import traceback
@@ -163,6 +164,35 @@ def _write_user_api_key(api_key: str) -> Path:
 def _load_user_environment() -> None:
     load_env_file(Path.cwd() / ".env")
     load_env_file(_user_env_path())
+
+
+def _find_powershell_executable() -> str:
+    """Find Windows PowerShell even when WSL did not append Windows PATH."""
+    for name in ("powershell.exe", "pwsh.exe"):
+        discovered = shutil.which(name)
+        if discovered:
+            return discovered
+
+    # WSL's appendWindowsPath setting can be disabled or a shell profile can
+    # overwrite PATH. The standard Windows PowerShell path still works when
+    # WSL process interop itself is enabled.
+    candidates = (
+        Path("/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"),
+        Path("/mnt/c/Windows/SysWOW64/WindowsPowerShell/v1.0/powershell.exe"),
+        Path("/mnt/c/Program Files/PowerShell/7/pwsh.exe"),
+    )
+    for candidate in candidates:
+        if candidate.is_file():
+            return str(candidate)
+
+    raise FileNotFoundError(
+        "L.A.R.P.Y. could not locate Windows PowerShell. In WSL, check that "
+        "/etc/wsl.conf contains [interop], enabled=true and "
+        "appendWindowsPath=true, and that your shell startup files do not "
+        "overwrite PATH. Then run 'wsl --shutdown' from Windows PowerShell "
+        "and reopen Ubuntu. See Microsoft's WSL command-interoperability "
+        "troubleshooting guide."
+    )
 
 
 def _build_runtime(settings: Settings) -> DesktopRuntime:
@@ -1082,13 +1112,26 @@ class CompanionWindow(QMainWindow):
         )
 
     def _powershell(self, command: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            ["powershell.exe", "-NoProfile", "-STA", "-Command", command],
-            capture_output=True,
-            text=True,
-            timeout=8,
-            check=False,
-        )
+        executable = _find_powershell_executable()
+        try:
+            return subprocess.run(
+                [executable, "-NoProfile", "-STA", "-Command", command],
+                capture_output=True,
+                text=True,
+                timeout=8,
+                check=False,
+            )
+        except OSError as exc:
+            is_wsl, _wslg = detect_wsl_environment(os.environ)
+            if is_wsl:
+                raise RuntimeError(
+                    "Windows PowerShell was found but WSL could not launch it. "
+                    "Enable Windows process interop in /etc/wsl.conf "
+                    "([interop] enabled=true), then run 'wsl --shutdown' "
+                    "from Windows PowerShell and reopen Ubuntu. "
+                    f"Original error: {exc}"
+                ) from exc
+            raise
 
     def _begin_wsl_windows_snip(self) -> None:
         """Use the Windows host snipper from WSL and bridge its clipboard image."""
