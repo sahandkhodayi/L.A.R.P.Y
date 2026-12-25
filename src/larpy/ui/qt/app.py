@@ -400,6 +400,11 @@ class CompanionWindow(QMainWindow):
         layout.addWidget(brand)
         layout.addStretch(1)
         layout.addWidget(self.status_label)
+        new_chat = QPushButton("＋")
+        new_chat.setObjectName("window-control")
+        new_chat.setToolTip("Start a new conversation")
+        new_chat.clicked.connect(self._new_conversation)
+        layout.addWidget(new_chat)
         pin = QPushButton("⌖")
         pin.setObjectName("window-control")
         pin.setToolTip("Keep L.A.R.P.Y. above other windows")
@@ -794,6 +799,7 @@ class CompanionWindow(QMainWindow):
             elif name == "capture":
                 self._set_reader_status("Capture ready · run local OCR")
             elif name == "ocr":
+                self.ocr_button.setEnabled(True)
                 self._set_reader_status("OCR complete · review the extracted text")
             else:
                 self._set_reader_status("Page saved locally")
@@ -802,7 +808,7 @@ class CompanionWindow(QMainWindow):
             self._set_status("WORKING")
         elif name == "test_connection":
             self.test_connection_button.setEnabled(True)
-            success = bool(result.get("success", result.get("ok", False)))
+            success = result.get("status") == "ok" or bool(result.get("success", result.get("ok", False)))
             message = result.get("message") or result.get("detail") or (
                 "Provider connection succeeded." if success else "Provider connection failed."
             )
@@ -829,7 +835,10 @@ class CompanionWindow(QMainWindow):
             self.test_connection_button.setEnabled(True)
             self.connection_feedback.setText(message)
             self.connection_feedback.setStyleSheet(f"color:{PALETTE['danger']};")
-        elif name in ("ocr", "import", "capture"):
+        elif name == "ocr":
+            self.ocr_button.setEnabled(True)
+            self._set_reader_status(message)
+        elif name in ("import", "capture"):
             self._set_reader_status(message)
         elif name == "bootstrap":
             QMessageBox.critical(self, "L.A.R.P.Y. could not start", message)
@@ -967,6 +976,12 @@ class CompanionWindow(QMainWindow):
         if self._streaming:
             self._run_task("cancel_turn", self.runtime.cancel_turn)
 
+    def _new_conversation(self) -> None:
+        if self._streaming:
+            self._set_status("STOP THE CURRENT REPLY FIRST")
+            return
+        self._run_task("new_conversation", self.runtime.new_conversation)
+
     def _load_conversation(self, conversation_id: int) -> None:
         self._run_task("load_conversation", lambda: self.runtime.load_conversation(conversation_id))
 
@@ -1019,7 +1034,6 @@ class CompanionWindow(QMainWindow):
         self.ocr_button.setEnabled(False)
         identifier = self._current_extraction_id
         self._run_task("ocr", lambda: self.runtime.run_ocr(identifier))
-        self.ocr_button.setEnabled(True)
 
     def _save_reader(self) -> None:
         if self._current_extraction_id is None:
