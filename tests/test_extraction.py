@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from larpy.errors import OcrError, OcrTimeoutError, OcrUnavailableError
+from larpy.extraction import ocr_worker
 from larpy.extraction.formatter import format_ocr_blocks, normalize_ocr_blocks
 from larpy.extraction.models import ExtractionWarning
 from larpy.extraction.ocr import OcrService, Pix2TextEngine
@@ -262,6 +263,41 @@ def test_pix2text_engine_missing_dependency_has_install_hint(
     monkeypatch.setattr(engine, "_recognize_isolated", missing_dependency)
     with pytest.raises(OcrUnavailableError, match=r"\[ocr\]"):
         engine.recognize(image)
+
+
+
+def test_ocr_worker_distinguishes_missing_pix2text_package(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("importlib.util.find_spec", lambda _name: None)
+
+    result = ocr_worker.main([str(tmp_path / "page.png")])
+
+    assert result == 10
+    assert "Pix2Text package is not installed" in capsys.readouterr().err
+
+
+def test_ocr_worker_reports_missing_transitive_dependency(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import builtins
+
+    original_import = builtins.__import__
+
+    def fail_pix2text_import(name, *args, **kwargs):
+        if name == "pix2text":
+            raise ModuleNotFoundError("No module named 'missing_runtime_lib'", name="missing_runtime_lib")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr("importlib.util.find_spec", lambda _name: object())
+    monkeypatch.setattr(builtins, "__import__", fail_pix2text_import)
+
+    result = ocr_worker.main([str(tmp_path / "page.png")])
+    error = capsys.readouterr().err
+
+    assert result == 11
+    assert "runtime dependency is missing" in error
+    assert "missing_runtime_lib" in error
 
 
 def test_pix2text_engine_uses_isolated_worker_on_posix(
