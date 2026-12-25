@@ -317,6 +317,7 @@ class CompanionWindow(QMainWindow):
         self._empty_state: QFrame | None = None
         self._snip_timer: QTimer | None = None
         self._snip_clipboard_sequence = 0
+        self._snip_clipboard_changed = False
         self._snip_wait_ticks = 0
 
         self.setWindowTitle("L.A.R.P.Y.")
@@ -1003,6 +1004,7 @@ class CompanionWindow(QMainWindow):
 
             user32 = ctypes.windll.user32
             self._snip_clipboard_sequence = int(user32.GetClipboardSequenceNumber())
+            self._snip_clipboard_changed = False
             self._snip_wait_ticks = 0
 
             # keybd_event keeps the implementation dependency-free and invokes the
@@ -1043,6 +1045,11 @@ class CompanionWindow(QMainWindow):
 
         if sequence != self._snip_clipboard_sequence:
             self._snip_clipboard_sequence = sequence
+            self._snip_clipboard_changed = True
+
+        # Clipboard images may be delayed-rendered by Windows. Once the clipboard
+        # sequence changes, keep checking until Qt can read the image or we time out.
+        if self._snip_clipboard_changed:
             clipboard_image = QApplication.clipboard().image()
             if not clipboard_image.isNull():
                 buffer = QBuffer()
