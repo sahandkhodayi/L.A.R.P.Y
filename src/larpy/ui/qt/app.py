@@ -252,7 +252,8 @@ class FunctionWorker(QRunnable):
 
 class UiSignals(QObject):
     backend_event = Signal(dict)
-    # Worker keys use id(worker), which is a pointer-sized Python integer.\n    # Signal(int) maps to a 32-bit C++ int on this binding and can overflow.\n    worker_finished = Signal(object)
+    # Worker keys use id(worker), which is a pointer-sized Python integer.
+    # Signal(int) maps to a 32-bit C++ int on this binding and can overflow.\n    worker_finished = Signal(object)
 
 
 class OrbMascot(QWidget):
