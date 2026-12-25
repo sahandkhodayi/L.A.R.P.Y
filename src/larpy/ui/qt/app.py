@@ -29,7 +29,7 @@ from larpy.reader import ReaderService
 from larpy.storage.sqlite import SQLiteConversationStore
 from larpy.ui.desktop.controller import DesktopRuntime, RuntimeInfo
 
-from PySide6.QtCore import QBuffer, QIODevice, QPoint, QRunnable, Qt, QThreadPool, QTimer, Signal, QObject
+from PySide6.QtCore import QPoint, QRunnable, Qt, QThreadPool, QTimer, Signal, QObject
 from PySide6.QtGui import QIcon, QPixmap, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
@@ -189,7 +189,7 @@ def _find_powershell_executable() -> str:
     )
 
 
-def _capture_wsl_snapshot_path() -> str | None:
+def _capture_windows_region_path(convert_to_wsl: bool = True) -> str | None:
     """Show an adjustable Windows region overlay and return its crop path in WSL.
 
     The overlay is deliberately independent of the Qt window: L.A.R.P.Y. stays
@@ -459,6 +459,13 @@ try {
             "The region selector closed without returning an image. Try Snapshot again."
         )
 
+    if not convert_to_wsl:
+        if not Path(windows_path).is_file():
+            raise RuntimeError(
+                "Windows returned a screenshot path, but the captured image is missing."
+            )
+        return windows_path
+
     try:
         converted = subprocess.run(
             ["wslpath", "-u", windows_path],
@@ -643,10 +650,6 @@ class CompanionWindow(QMainWindow):
         self._closing = False
         self._allow_close = False
         self._close_finalizing = False
-        self._snip_timer: QTimer | None = None
-        self._snip_clipboard_sequence = 0
-        self._snip_clipboard_changed = False
-        self._snip_wait_ticks = 0
         self._capture_geometry: Any | None = None
 
         self.setWindowTitle("L.A.R.P.Y.")
@@ -1019,7 +1022,7 @@ class CompanionWindow(QMainWindow):
                 self.connection_feedback.setText(startup_error)
             else:
                 self._set_status("READY")
-        elif name == "wsl_snip_capture":
+        elif name == "windows_region_capture":
             if not result:
                 self._restore_after_capture()
                 self._set_status("SNAPSHOT CANCELLED")
@@ -1179,7 +1182,7 @@ class CompanionWindow(QMainWindow):
             if name == "capture":
                 self._restore_after_capture()
             self._set_reader_status(message)
-        elif name == "wsl_snip_capture":
+        elif name == "windows_region_capture":
             self._restore_after_capture()
             self._set_status("SNAPSHOT FAILED")
             self.chat_page_add_bubble("assistant", f"Snapshot failed: {message}")
@@ -1550,15 +1553,10 @@ class CompanionWindow(QMainWindow):
         self.capture_button.setEnabled(False)
         self._set_status("SNIPPING")
 
-        if sys.platform == "win32":
-            self.hide()
-            QTimer.singleShot(250, self._begin_windows_snip)
-            return
-
         is_wsl, _wslg = detect_wsl_environment(os.environ)
-        if is_wsl:
+        if sys.platform == "win32" or is_wsl:
             self.hide()
-            QTimer.singleShot(250, self._begin_wsl_windows_snip)
+            QTimer.singleShot(250, self._begin_windows_region_capture)
             return
 
         self.hide()
@@ -1569,98 +1567,13 @@ class CompanionWindow(QMainWindow):
             ),
         )
 
-    def _begin_wsl_windows_snip(self) -> None:
-        """Run the entire Windows snip/clipboard wait off the GUI thread."""
-        self._run_task("wsl_snip_capture", _capture_wsl_snapshot_path)
-
-    def _begin_windows_snip(self) -> None:
-        """Invoke Win+Shift+S and wait for the selected image on the system clipboard."""
-        try:
-            import ctypes
-
-            user32 = ctypes.windll.user32
-            self._snip_clipboard_sequence = int(user32.GetClipboardSequenceNumber())
-            self._snip_clipboard_changed = False
-            self._snip_wait_ticks = 0
-
-            # keybd_event keeps the implementation dependency-free and invokes the
-            # same system region snipper users get from the Windows keyboard shortcut.
-            key_down = 0
-            key_up = 0x0002
-            vk_lwin, vk_shift, vk_s = 0x5B, 0x10, 0x53
-            user32.keybd_event(vk_lwin, 0, key_down, 0)
-            user32.keybd_event(vk_shift, 0, key_down, 0)
-            user32.keybd_event(vk_s, 0, key_down, 0)
-            user32.keybd_event(vk_s, 0, key_up, 0)
-            user32.keybd_event(vk_shift, 0, key_up, 0)
-            user32.keybd_event(vk_lwin, 0, key_up, 0)
-
-            self._snip_timer = QTimer(self)
-            self._snip_timer.setInterval(200)
-            self._snip_timer.timeout.connect(self._poll_windows_snip_clipboard)
-            self._snip_timer.start()
-        except Exception as exc:  # noqa: BLE001 - restore the window on platform errors
-            self._restore_after_capture()
-            QMessageBox.warning(
-                self,
-                "Could not start Windows Snipping Tool",
-                f"{type(exc).__name__}: {exc}",
-            )
-
-    def _poll_windows_snip_clipboard(self) -> None:
-        """Import only a new clipboard image produced after this snip was requested."""
-        self._snip_wait_ticks += 1
-        try:
-            import ctypes
-
-            sequence = int(ctypes.windll.user32.GetClipboardSequenceNumber())
-        except Exception as exc:  # noqa: BLE001
-            self._finish_windows_snip()
-            self._set_reader_status(f"Could not read the Windows clipboard: {exc}")
-            return
-
-        if sequence != self._snip_clipboard_sequence:
-            self._snip_clipboard_sequence = sequence
-            self._snip_clipboard_changed = True
-
-        # Clipboard images may be delayed-rendered by Windows. Once the clipboard
-        # sequence changes, keep checking until Qt can read the image or we time out.
-        if self._snip_clipboard_changed:
-            clipboard_image = QApplication.clipboard().image()
-            if not clipboard_image.isNull():
-                buffer = QBuffer()
-                if not buffer.open(QIODevice.OpenModeFlag.WriteOnly):
-                    self._finish_windows_snip()
-                    self._set_reader_status("Could not read the selected screenshot.")
-                    return
-                saved = clipboard_image.save(buffer, "PNG")
-                image_bytes = bytes(buffer.data())
-                buffer.close()
-                if not saved or not image_bytes:
-                    self._finish_windows_snip()
-                    self._set_reader_status("Windows did not provide a usable screenshot.")
-                    return
-
-                data_url = "data:image/png;base64," + base64.b64encode(image_bytes).decode("ascii")
-                self._finish_windows_snip()
-                self._run_task(
-                    "windows_snip_import",
-                    lambda: self.runtime.import_image_data_url(
-                        data_url, "windows-snapshot.png", "clipboard"
-                    ),
-                )
-                return
-
-        if self._snip_wait_ticks >= 450:
-            self._finish_windows_snip()
-            self._set_reader_status("No screenshot received. Press Snapshot and try again.")
-
-    def _finish_windows_snip(self) -> None:
-        if self._snip_timer is not None:
-            self._snip_timer.stop()
-            self._snip_timer.deleteLater()
-            self._snip_timer = None
-        self._restore_after_capture()
+    def _begin_windows_region_capture(self) -> None:
+        """Run the adjustable Windows desktop selector outside the Qt GUI thread."""
+        is_wsl, _wslg = detect_wsl_environment(os.environ)
+        self._run_task(
+            "windows_region_capture",
+            lambda: _capture_windows_region_path(convert_to_wsl=is_wsl),
+        )
 
     def _restore_after_capture(self) -> None:
         self.snapshot_button.setEnabled(True)
