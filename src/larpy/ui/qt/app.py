@@ -350,18 +350,20 @@ $form.Add_MouseMove({
         $height = [Math]::Abs($dy)
         $script:selection = [Drawing.Rectangle]::new($left, $top, $width, $height)
     } elseif ($script:dragMode -eq 'move') {
+        $newX = [Math]::Max(0, [Math]::Min(($screen.Width - $initial.Width), ($initial.Left + $dx)))
+        $newY = [Math]::Max(0, [Math]::Min(($screen.Height - $initial.Height), ($initial.Top + $dy)))
         $script:selection = [Drawing.Rectangle]::new(
-            ($initial.Left + $dx), ($initial.Top + $dy), $initial.Width, $initial.Height
+            $newX, $newY, $initial.Width, $initial.Height
         )
     } else {
         $left = $initial.Left
         $right = $initial.Right
         $top = $initial.Top
         $bottom = $initial.Bottom
-        if ($script:dragMode.Contains('L')) { $left = [Math]::Min($initial.Right - 24, ($initial.Left + $dx)) }
-        if ($script:dragMode.Contains('R')) { $right = [Math]::Max($initial.Left + 24, ($initial.Right + $dx)) }
-        if ($script:dragMode.Contains('T')) { $top = [Math]::Min($initial.Bottom - 24, ($initial.Top + $dy)) }
-        if ($script:dragMode.Contains('B')) { $bottom = [Math]::Max($initial.Top + 24, ($initial.Bottom + $dy)) }
+        if ($script:dragMode.Contains('L')) { $left = [Math]::Max(0, [Math]::Min($initial.Right - 24, ($initial.Left + $dx))) }
+        if ($script:dragMode.Contains('R')) { $right = [Math]::Min($screen.Width, [Math]::Max($initial.Left + 24, ($initial.Right + $dx))) }
+        if ($script:dragMode.Contains('T')) { $top = [Math]::Max(0, [Math]::Min($initial.Bottom - 24, ($initial.Top + $dy))) }
+        if ($script:dragMode.Contains('B')) { $bottom = [Math]::Min($screen.Height, [Math]::Max($initial.Top + 24, ($initial.Bottom + $dy))) }
         $script:selection = [Drawing.Rectangle]::FromLTRB($left, $top, $right, $bottom)
     }
     $sender.Invalidate()
