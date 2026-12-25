@@ -32,7 +32,7 @@ python -m larpy
 
 On first launch, paste your TokenRouter API key. For a terminal-only environment, run `python -m larpy --tui`.
 
-On Windows and WSLg, the Chat Snapshot button hides L.A.R.P.Y. and invokes the **native Windows screen-clipping selector** through a PowerShell STA worker. L.A.R.P.Y. adds no custom full-screen overlay; Windows displays its normal screen-clipping selector. Windows handles region selection; press **Esc** to cancel. The selected crop is copied locally, L.A.R.P.Y. returns immediately, and image import finishes in the background. The attachment offers **Read text** when OCR is installed, or **Install OCR (CPU)** when it is missing. That installer targets the exact Python interpreter running L.A.R.P.Y. Pix2Text inference runs in a separate, CPU-limited, killable process; use **Cancel read** to stop it. Only extracted text is included with your next chat message; the screenshot itself is not uploaded.
+On Windows and WSLg, the Chat Snapshot button switches the main window into a **tiny L.A.R.P.Y. robot marker in the bottom-right corner** while the **native Windows screen-clipping selector** runs through a PowerShell STA worker. Windows handles region selection; press **Esc** to cancel. The marker never takes focus, and no custom full-screen overlay is drawn. When capture finishes or is cancelled, the marker closes and the full window returns; the screenshot import then completes in the background. The window can be dragged from its title bar and resized with the bottom-right grip. The attachment offers **Read text** when OCR is installed, or **Install OCR (CPU)** when it is missing. That installer targets the exact Python interpreter running L.A.R.P.Y. and checks the actual Pix2Text/Transformers imports. Pix2Text inference runs in a separate, CPU-limited, killable process; use **Cancel read** to stop it. Only extracted text is included with your next chat message; the screenshot itself is not uploaded.
 
 ## API configuration
 
@@ -70,14 +70,14 @@ From the activated project virtual environment, run:
 bash scripts/install-ocr-cpu.sh
 ```
 
-The script installs `torch` and `torchvision` from the official CPU-only PyTorch wheel index first, installs the OCR extra second, and verifies that `torch.version.cuda` is `None`. Pix2Text may still download its own recognition model weights the first time **Read text** is used; those are separate from CUDA runtimes.
+The script installs `torch` and `torchvision` from the official CPU-only PyTorch wheel index first, installs the OCR extra second, runs `pip check`, and verifies both the Pix2Text import and `transformers.utils.is_tf_available`. The OCR extra pins `transformers==4.57.6` and `huggingface-hub==0.36.2` because newer Transformers releases can break Pix2Text's imports. The script also verifies that `torch.version.cuda` is `None`. Pix2Text may still download its own recognition model weights the first time **Read text** is used; those are separate from CUDA runtimes.
 
 Without the OCR extra, Snapshot capture/preview and manual text entry still work; the attachment offers **Install OCR (CPU)** instead of pretending local reading is available. The base Windows portable artifact currently packages the chat/Qt runtime but does not bundle Pix2Text's ML stack yet.
 
 ## Design direction
 
 - Compact frameless desktop window that opens directly into chat.
-- Black/charcoal surfaces with a restrained violet accent. No animated orb, mascot illustration, dashboard or decorative hero screen.
+- Black/charcoal surfaces with a restrained violet accent. No permanent mascot hero screen, dashboard or decorative animation; the robot appears only as a tiny, non-focus-stealing corner marker during Snapshot capture.
 - Snapshot is a tool, not the home screen. Study actions live in a small Tools menu beside the chat composer.
 - Streaming, cancellation, history and SQLite persistence are handled by the existing `DesktopRuntime` and `ConversationService`.
 - No voice/microphone workflow in the current UI.
