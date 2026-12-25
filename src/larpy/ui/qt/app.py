@@ -441,6 +441,8 @@ class CompanionWindow(QMainWindow):
         self._current_image_data: str | None = None
         self._state: dict[str, Any] = {}
         self._empty_state: QFrame | None = None
+        self._snapshot_attachment_data_url: str | None = None
+        self._snapshot_attachment_conversation_id: int | None = None
         self._snip_timer: QTimer | None = None
         self._snip_clipboard_sequence = 0
         self._snip_clipboard_changed = False
@@ -822,6 +824,14 @@ class CompanionWindow(QMainWindow):
                 return
             extraction = result.get("extraction") or result
             self._set_reader_content(extraction)
+            if name in ("windows_snip_import", "capture") and self._current_image_data:
+                active = self._state.get("active_conversation") or {}
+                active_id = active.get("id")
+                self._snapshot_attachment_conversation_id = (
+                    active_id if isinstance(active_id, int) else None
+                )
+                self._snapshot_attachment_data_url = self._current_image_data
+                self.chat_page_add_snapshot_attachment(self._current_image_data)
             if name in ("windows_snip_import", "capture"):
                 self._set_page("chat")
                 identifier = self._current_extraction_id
@@ -877,9 +887,18 @@ class CompanionWindow(QMainWindow):
             )
             self._set_status("CONNECTED" if success else "API ERROR")
         elif name == "load_conversation":
+            active = result.get("active_conversation") or {}
+            target_id = active.get("id")
+            if target_id != self._snapshot_attachment_conversation_id:
+                self._snapshot_attachment_data_url = None
+                self._snapshot_attachment_conversation_id = None
+                self._pending_snapshot_text = ""
             self._apply_state(result)
             self._set_page("chat")
         elif name == "new_conversation":
+            self._snapshot_attachment_data_url = None
+            self._snapshot_attachment_conversation_id = None
+            self._pending_snapshot_text = ""
             self._apply_state(result)
             self.chat_page_clear()
             self._set_page("chat")
@@ -1051,6 +1070,60 @@ class CompanionWindow(QMainWindow):
         self.chat_messages_layout.insertWidget(max(0, self.chat_messages_layout.count() - 1), frame)
         return browser
 
+    def chat_page_add_snapshot_attachment(self, data_url: str) -> None:
+        """Show the captured crop in Chat; the image itself is never sent to the model."""
+        if self._empty_state is not None:
+            while self.chat_messages_layout.count():
+                item = self.chat_messages_layout.takeAt(0)
+                widget = item.widget()
+                if widget is not None:
+                    widget.deleteLater()
+            self._empty_state = None
+            self.chat_messages_layout.addStretch(1)
+
+        try:
+            encoded = data_url.split(",", 1)[1]
+            image_bytes = base64.b64decode(encoded, validate=True)
+            pixmap = QPixmap()
+            if not pixmap.loadFromData(image_bytes):
+                raise ValueError("Invalid screenshot image.")
+        except (IndexError, ValueError, TypeError):
+            self.chat_page_add_bubble(
+                "assistant", "Screenshot captured locally, but its preview could not be displayed."
+            )
+            return
+
+        frame = QFrame()
+        frame.setObjectName("message-user")
+        frame.setMaximumWidth(300)
+        attachment_layout = QVBoxLayout(frame)
+        attachment_layout.setContentsMargins(8, 8, 8, 8)
+        attachment_layout.setSpacing(6)
+        caption = QLabel("SCREENSHOT ATTACHED")
+        caption.setObjectName("small")
+        preview = QLabel()
+        preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        preview.setPixmap(
+            pixmap.scaled(
+                268, 176,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        )
+        preview.setToolTip("Stored locally. The screenshot itself is not uploaded to chat.")
+        attachment_layout.addWidget(caption)
+        attachment_layout.addWidget(preview)
+
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(frame, 0, Qt.AlignmentFlag.AlignRight)
+        wrapper = QWidget()
+        wrapper.setLayout(row)
+        self.chat_messages_layout.insertWidget(
+            max(0, self.chat_messages_layout.count() - 1), wrapper
+        )
+        self._scroll_chat_to_bottom()
+
     def chat_page_render(self, messages: list[dict[str, Any]]) -> None:
         while self.chat_messages_layout.count():
             item = self.chat_messages_layout.takeAt(0)
@@ -1081,6 +1154,13 @@ class CompanionWindow(QMainWindow):
                 str(message.get("role", "assistant")),
                 str(message.get("content", "")),
             )
+        active = self._state.get("active_conversation") or {}
+        active_id = active.get("id")
+        if (
+            self._snapshot_attachment_data_url
+            and active_id == self._snapshot_attachment_conversation_id
+        ):
+            self.chat_page_add_snapshot_attachment(self._snapshot_attachment_data_url)
         self._scroll_chat_to_bottom()
 
     def chat_page_clear(self) -> None:
