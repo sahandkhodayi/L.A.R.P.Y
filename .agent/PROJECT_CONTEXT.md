@@ -2,7 +2,7 @@
 
 ## Product direction (current)
 
-L.A.R.P.Y. is a **compact native desktop AI companion** built with PySide6 / Qt Widgets. It must feel like a personal assistant/workbench, not a generic chatbot, not a browser page and not a full-screen dashboard. The default window is a compact floating surface with a coherent custom orbital-lens identity, a primary Reader flow and secondary chat access.
+L.A.R.P.Y. is a **small native desktop study companion** built with PySide6 / Qt Widgets. It is a compact floating black-and-violet assistant that opens directly into chat. Chat is the main surface; Snapshot and study actions are supporting tools. Keep it simple and useful, not a dashboard or elaborate workbench.
 
 The active product runtime is the existing Python service layer in `src/larpy/`. The Rust/Iced implementation under `crates/` is preserved as a prototype but is **not the current app runtime** and must not be required for launch, development or packaging. The previous PyWebView HTML/JS UI under `src/larpy/ui/desktop/assets/` is legacy and must not be extended or launched.
 
@@ -10,9 +10,10 @@ Voice is out of scope until the user explicitly asks for it again.
 
 ## Core workflows
 
-1. **Reader/workbench:** explicit screen capture or image import → local preview → local OCR (when Pix2Text is installed) or manual correction → editable Markdown/LaTeX → explicit action to send reviewed text to the model. Reader modes: Explain, Math Tutor, Solve, Notes, Quiz, Ask.
-2. **Companion chat:** streaming assistant response, cancellation, local conversation history, new chat and model connection diagnostics.
-3. **Local-first data:** SQLite conversations, messages and Reader extractions stay on-device. Screenshots are never uploaded by the default route.
+1. **Study chat:** streaming assistant responses, cancellation, local history and a new-chat action. Chat is the default landing screen.
+2. **Snapshot:** explicit screen capture or image import → local preview → local OCR (when Pix2Text is installed) or manual correction → editable Markdown/LaTeX → explicit action to send reviewed text to the model.
+3. **Study tools:** quick composer actions for step-by-step explanations, study plans, notes, quizzes, flashcards and breaking goals into steps. These actions must not pretend to have capabilities the provider/runtime does not implement.
+4. **Local-first data:** SQLite conversations, messages and Reader extractions stay on-device. Screenshots are never uploaded by the default route.
 
 ## Current API configuration
 
@@ -28,7 +29,7 @@ Historical project tests with the user's key previously confirmed the canonical 
 
 ## Architecture / source of truth
 
-- `src/larpy/ui/qt/app.py`: native Qt Widgets, design tokens, custom animated orbital-lens mascot, compact Home/Chat/Reader/Settings surfaces, first-run API key flow.
+- `src/larpy/ui/qt/app.py`: native Qt Widgets, black/violet theme, compact Chat/Snapshot/Settings surfaces, study Tools menu, first-run API key flow.
 - `src/larpy/ui/desktop/controller.py`: existing `DesktopRuntime`; it owns a background asyncio thread and emits typed-ish event dictionaries to the UI. Reuse its methods rather than building another networking/storage implementation.
 - `src/larpy/conversation/service.py`: conversation lifecycle, streaming orchestration, persistence rules.
 - `src/larpy/providers/openai_compatible.py`: TokenRouter/OpenAI-compatible HTTP and SSE streaming, diagnostics and error redaction.
