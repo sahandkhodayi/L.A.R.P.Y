@@ -565,6 +565,7 @@ class CompanionWindow(QMainWindow):
         self._snapshot_attachment_data_url: str | None = None
         self._snapshot_attachment_conversation_id: int | None = None
         self._snapshot_attachment_extraction_id: int | None = None
+        self._snapshot_text_ready = False
         self._snapshot_read_button: QPushButton | None = None
         self._ocr_in_progress = False
         self._ocr_cancel_requested = False
@@ -993,6 +994,7 @@ class CompanionWindow(QMainWindow):
                 self._snapshot_attachment_conversation_id = (
                     active_id if isinstance(active_id, int) else None
                 )
+                self._snapshot_text_ready = False
                 self._snapshot_attachment_data_url = self._current_image_data
                 self._snapshot_attachment_extraction_id = self._current_extraction_id
                 self.chat_page_add_snapshot_attachment(
@@ -1027,12 +1029,9 @@ class CompanionWindow(QMainWindow):
                 self._ocr_in_progress = False
                 self._ocr_cancel_requested = False
                 self.ocr_cancel_button.setVisible(False)
+                self._snapshot_text_ready = True
                 self._configure_ocr_action_buttons()
                 self._set_reader_content(extraction)
-                if self._snapshot_read_button is not None:
-                    self._set_button_action(
-                        self._snapshot_read_button, "Text ready ✓", None, enabled=False
-                    )
                 extracted_text = str(extraction.get("markdown", "")).strip()
                 if extracted_text:
                     self._pending_snapshot_text = extracted_text
@@ -1075,6 +1074,7 @@ class CompanionWindow(QMainWindow):
                 self._snapshot_attachment_data_url = None
                 self._snapshot_attachment_conversation_id = None
                 self._snapshot_attachment_extraction_id = None
+                self._snapshot_text_ready = False
                 self._snapshot_read_button = None
                 self._pending_snapshot_text = ""
             self._apply_state(result)
@@ -1083,6 +1083,7 @@ class CompanionWindow(QMainWindow):
             self._snapshot_attachment_data_url = None
             self._snapshot_attachment_conversation_id = None
             self._snapshot_attachment_extraction_id = None
+            self._snapshot_text_ready = False
             self._snapshot_read_button = None
             self._pending_snapshot_text = ""
             self._apply_state(result)
@@ -1623,7 +1624,11 @@ class CompanionWindow(QMainWindow):
         button = self._snapshot_read_button
         if button is None:
             return
-        if self._ocr_install_in_progress:
+        if self._snapshot_text_ready:
+            self._set_button_action(
+                button, "Text ready ✓", None, enabled=False
+            )
+        elif self._ocr_install_in_progress:
             self._set_button_action(
                 button, "Installing CPU OCR…", None, enabled=False
             )
