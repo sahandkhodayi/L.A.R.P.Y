@@ -443,6 +443,13 @@ class CompanionWindow(QMainWindow):
         self._empty_state: QFrame | None = None
         self._snapshot_attachment_data_url: str | None = None
         self._snapshot_attachment_conversation_id: int | None = None
+        self._snapshot_attachment_extraction_id: int | None = None
+        self._snapshot_read_button: QPushButton | None = None
+        self._ocr_in_progress = False
+        self._ocr_cancel_requested = False
+        self._closing = False
+        self._allow_close = False
+        self._close_finalizing = False
         self._snip_timer: QTimer | None = None
         self._snip_clipboard_sequence = 0
         self._snip_clipboard_changed = False
@@ -599,9 +606,14 @@ class CompanionWindow(QMainWindow):
         self.chat_stop_button = QPushButton("Stop")
         self.chat_stop_button.setVisible(False)
         self.chat_stop_button.clicked.connect(self._cancel_chat)
+        self.ocr_cancel_button = QPushButton("Cancel read")
+        self.ocr_cancel_button.setObjectName("quiet")
+        self.ocr_cancel_button.setVisible(False)
+        self.ocr_cancel_button.clicked.connect(self._cancel_ocr)
         controls.addWidget(self.snapshot_button)
         controls.addWidget(tools_button)
         controls.addStretch(1)
+        controls.addWidget(self.ocr_cancel_button)
         controls.addWidget(self.chat_stop_button)
         controls.addWidget(self.chat_send_button)
         composer_layout.addLayout(controls)
@@ -789,6 +801,8 @@ class CompanionWindow(QMainWindow):
 
     def _task_finished(self, worker_key: str) -> None:
         self._workers.pop(worker_key, None)
+        if self._closing and not self._workers:
+            QTimer.singleShot(50, self._finish_close_if_ready)
 
     def _task_succeeded(self, name: str, result: Any) -> None:
         if name == "bootstrap":
@@ -833,25 +847,28 @@ class CompanionWindow(QMainWindow):
                     active_id if isinstance(active_id, int) else None
                 )
                 self._snapshot_attachment_data_url = self._current_image_data
-                self.chat_page_add_snapshot_attachment(self._current_image_data)
+                self._snapshot_attachment_extraction_id = self._current_extraction_id
+                self.chat_page_add_snapshot_attachment(
+                    self._current_image_data,
+                    self._current_extraction_id,
+                )
             if name in ("windows_snip_import", "capture"):
                 self._set_page("chat")
-                self._set_status("SNAPSHOT READY")
-                identifier = self._current_extraction_id
                 ocr_available = bool(
                     self._state.get("reader", {}).get("ocr", {}).get("available")
                 )
-                if identifier is not None and ocr_available:
-                    self._set_reader_status("Screenshot captured · extracting text locally…")
-                    self._set_status("READING")
-                    self._run_task("ocr", lambda: self.runtime.run_ocr(identifier))
+                if ocr_available:
+                    self._set_reader_status(
+                        "Screenshot attached. Press Read text when you want local OCR."
+                    )
+                    self._set_status("SNAPSHOT READY")
                 else:
                     self._set_reader_status(
                         "Screenshot is attached locally. Install CPU OCR to read its contents."
                     )
                     self.chat_page_add_bubble(
                         "assistant",
-                        "Screenshot attached. I can read its contents once local OCR is installed; "
+                        "Screenshot attached. Local OCR is not installed yet; "
                         "the image itself is not uploaded to the text model."
                     )
                     self._set_status("SNAPSHOT READY")
@@ -860,7 +877,13 @@ class CompanionWindow(QMainWindow):
             elif name in ("capture", "windows_snip_import"):
                 self._set_reader_status("Snapshot ready · run local OCR or edit the extracted text")
             elif name == "ocr":
+                self._ocr_in_progress = False
+                self._ocr_cancel_requested = False
                 self.ocr_button.setEnabled(True)
+                self.ocr_cancel_button.setVisible(False)
+                if self._snapshot_read_button is not None:
+                    self._snapshot_read_button.setEnabled(False)
+                    self._snapshot_read_button.setText("Text ready ✓")
                 self._set_reader_content(extraction)
                 extracted_text = str(extraction.get("markdown", "")).strip()
                 if extracted_text:
@@ -903,12 +926,16 @@ class CompanionWindow(QMainWindow):
             if target_id != self._snapshot_attachment_conversation_id:
                 self._snapshot_attachment_data_url = None
                 self._snapshot_attachment_conversation_id = None
+                self._snapshot_attachment_extraction_id = None
+                self._snapshot_read_button = None
                 self._pending_snapshot_text = ""
             self._apply_state(result)
             self._set_page("chat")
         elif name == "new_conversation":
             self._snapshot_attachment_data_url = None
             self._snapshot_attachment_conversation_id = None
+            self._snapshot_attachment_extraction_id = None
+            self._snapshot_read_button = None
             self._pending_snapshot_text = ""
             self._apply_state(result)
             self.chat_page_clear()
@@ -919,17 +946,30 @@ class CompanionWindow(QMainWindow):
             self._set_status("STOPPED")
 
     def _task_failed(self, name: str, message: str) -> None:
+        if self._closing:
+            return
         self._set_status("NEEDS ATTENTION")
         if name == "test_connection":
             self.test_connection_button.setEnabled(True)
             self.connection_feedback.setText(message)
             self.connection_feedback.setStyleSheet(f"color:{PALETTE['danger']};")
         elif name == "ocr":
+            self._ocr_in_progress = False
+            was_cancelled = self._ocr_cancel_requested
+            self._ocr_cancel_requested = False
             self.ocr_button.setEnabled(True)
-            self._set_reader_status(message)
-            self.chat_page_add_bubble(
-                "assistant", f"Screenshot captured, but local reading failed: {message}"
-            )
+            self.ocr_cancel_button.setVisible(False)
+            if self._snapshot_read_button is not None:
+                self._snapshot_read_button.setEnabled(True)
+                self._snapshot_read_button.setText("Read text")
+            if was_cancelled:
+                self._set_status("READING STOPPED")
+                self._set_reader_status("Local reading cancelled.")
+            else:
+                self._set_reader_status(message)
+                self.chat_page_add_bubble(
+                    "assistant", f"Screenshot captured, but local reading failed: {message}"
+                )
         elif name == "windows_snip_import":
             if self._capture_geometry is not None:
                 self._restore_after_capture()
@@ -1086,8 +1126,10 @@ class CompanionWindow(QMainWindow):
         self.chat_messages_layout.insertWidget(max(0, self.chat_messages_layout.count() - 1), frame)
         return browser
 
-    def chat_page_add_snapshot_attachment(self, data_url: str) -> None:
-        """Show the captured crop in Chat; the image itself is never sent to the model."""
+    def chat_page_add_snapshot_attachment(
+        self, data_url: str, extraction_id: int | None
+    ) -> None:
+        """Show the local crop and an explicit, optional OCR action in Chat."""
         if self._empty_state is not None:
             while self.chat_messages_layout.count():
                 item = self.chat_messages_layout.takeAt(0)
@@ -1129,6 +1171,21 @@ class CompanionWindow(QMainWindow):
         preview.setToolTip("Stored locally. The screenshot itself is not uploaded to chat.")
         attachment_layout.addWidget(caption)
         attachment_layout.addWidget(preview)
+
+        ocr_available = bool(self._state.get("reader", {}).get("ocr", {}).get("available"))
+        read_button = QPushButton("Read text")
+        read_button.setObjectName("quick-prompt")
+        read_button.setEnabled(ocr_available and extraction_id is not None)
+        if not ocr_available:
+            read_button.setText("OCR not installed")
+        elif extraction_id is None:
+            read_button.setText("Unavailable")
+        else:
+            read_button.clicked.connect(
+                lambda _checked=False, selected=extraction_id: self._start_ocr(selected)
+            )
+        self._snapshot_read_button = read_button
+        attachment_layout.addWidget(read_button)
 
         row = QHBoxLayout()
         row.addStretch(1)
@@ -1176,7 +1233,10 @@ class CompanionWindow(QMainWindow):
             self._snapshot_attachment_data_url
             and active_id == self._snapshot_attachment_conversation_id
         ):
-            self.chat_page_add_snapshot_attachment(self._snapshot_attachment_data_url)
+            self.chat_page_add_snapshot_attachment(
+                self._snapshot_attachment_data_url,
+                self._snapshot_attachment_extraction_id,
+            )
         self._scroll_chat_to_bottom()
 
     def chat_page_clear(self) -> None:
@@ -1448,13 +1508,40 @@ class CompanionWindow(QMainWindow):
                 pass
         self.image_preview.setText("Page loaded · image preview unavailable")
 
+    def _start_ocr(self, extraction_id: int) -> None:
+        if self._ocr_in_progress or self._closing:
+            return
+        self._ocr_in_progress = True
+        self._ocr_cancel_requested = False
+        self.ocr_button.setEnabled(False)
+        self.ocr_cancel_button.setVisible(True)
+        if self._snapshot_read_button is not None:
+            self._snapshot_read_button.setEnabled(False)
+            self._snapshot_read_button.setText("Reading locally…")
+        self._set_reader_status(
+            "Loading local OCR model and reading this crop. First use may take a little while."
+        )
+        self._set_status("READING")
+        self.chat_page_add_bubble(
+            "assistant",
+            "Reading the screenshot locally. This can take longer the first time; "
+            "chat stays available, and you can cancel the read."
+        )
+        self._run_task("ocr", lambda: self.runtime.run_ocr(extraction_id))
+
+    def _cancel_ocr(self) -> None:
+        if not self._ocr_in_progress:
+            return
+        self._ocr_cancel_requested = True
+        self._set_status("STOPPING OCR")
+        self._set_reader_status("Stopping local OCR…")
+        self.runtime.cancel_ocr()
+
     def _run_ocr(self) -> None:
         if self._current_extraction_id is None:
             self._set_reader_status("Import or capture an image first")
             return
-        self.ocr_button.setEnabled(False)
-        identifier = self._current_extraction_id
-        self._run_task("ocr", lambda: self.runtime.run_ocr(identifier))
+        self._start_ocr(self._current_extraction_id)
 
     def _save_reader(self) -> None:
         if self._current_extraction_id is None:
@@ -1550,8 +1637,26 @@ class CompanionWindow(QMainWindow):
             self.move(event.globalPosition().toPoint() - self._drag_offset)
 
     def closeEvent(self, event: Any) -> None:  # noqa: N802 - Qt override
+        if self._allow_close:
+            event.accept()
+            return
+
+        event.ignore()
+        if not self._closing:
+            self._closing = True
+            if self._ocr_in_progress:
+                self._cancel_ocr()
+            self._set_status("CLOSING")
+        if not self._workers:
+            QTimer.singleShot(0, self._finish_close_if_ready)
+
+    def _finish_close_if_ready(self) -> None:
+        if self._allow_close or not self._closing or self._workers or self._close_finalizing:
+            return
+        self._close_finalizing = True
         self.runtime.shutdown()
-        event.accept()
+        self._allow_close = True
+        self.close()
 
 
 def _has_graphical_display() -> bool:
