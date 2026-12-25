@@ -170,6 +170,10 @@ class ReaderService:
             raise ExtractionNotFoundError(f"Saved page #{record.id} was not found.")
         return self._serialize(updated)
 
+    def cancel_ocr(self) -> None:
+        """Cancel an active isolated OCR process without touching the SQLite store."""
+        self._ocr.cancel()
+
     def update_markdown(self, extraction_id: Any, markdown: Any) -> dict[str, Any]:
         if not isinstance(markdown, str):
             raise InvalidInputError("Extracted text must be text.")
