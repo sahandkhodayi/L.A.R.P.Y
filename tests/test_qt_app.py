@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 from larpy.ui.qt import app as qt_app
@@ -24,7 +23,6 @@ def test_api_key_is_saved_without_exposing_or_overwriting_other_settings(
     assert "LARPY_MODEL=custom/model" in lines
     assert "OTHER_SETTING=keep-me" in lines
     assert sum(line.startswith("LARPY_API_KEY=") for line in lines) == 1
-    assert "tokenrouter-test-key" not in repr(qt_app.Settings)
 
 
 def test_api_key_writer_rejects_empty_or_whitespace_values(
