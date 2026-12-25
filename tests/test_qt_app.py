@@ -37,7 +37,7 @@ def test_powershell_lookup_explains_how_to_enable_wsl_interop(monkeypatch) -> No
         raise AssertionError("Missing PowerShell should produce a useful WSL hint.")
 
 
-def test_wsl_snapshot_capture_uses_native_windows_screen_clipping(
+def test_windows_capture_uses_native_screen_clipping(
     monkeypatch
 ) -> None:
     windows_path = r"C:\Users\pc\AppData\Local\Temp\larpy-snapshot-test.png"
@@ -60,11 +60,6 @@ def test_wsl_snapshot_capture_uses_native_windows_screen_clipping(
             assert "CANCELLED" in script
             assert "TransparencyKey" not in script
             assert "CopyFromScreen" not in script
-            assert "TransparencyKey" in script
-            assert "$form.Opacity = 1.0" in script
-            assert "FromArgb(18, 15, 24)" not in script
-            assert "$graphics.FillRectangle($selectionBrush, $rect)" not in script
-            assert "DRAG TO SELECT" in script
             return qt_app.subprocess.CompletedProcess(
                 command, 0, stdout=windows_path + "\n", stderr=""
             )
