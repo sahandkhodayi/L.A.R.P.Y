@@ -67,6 +67,8 @@ class Pix2TextEngine:
         self._lock = threading.Lock()
         self._process_lock = threading.Lock()
         self._active_process: subprocess.Popen[str] | None = None
+        self._cancel_requested = threading.Event()
+        self._request_active = False
         self._version: str | None = None
 
     @property
@@ -112,6 +114,16 @@ class Pix2TextEngine:
                 "Check that the OCR models are available locally and try again."
             ) from exc
         return self._engine
+
+    def begin_request(self) -> None:
+        with self._process_lock:
+            self._cancel_requested.clear()
+            self._request_active = True
+
+    def end_request(self) -> None:
+        with self._process_lock:
+            self._request_active = False
+            self._cancel_requested.clear()
 
     def recognize(self, image_path: Path) -> Sequence[Mapping[str, Any]]:
         # In WSL/Linux, isolate torch/Pix2Text in a child process. A stuck native
@@ -171,6 +183,10 @@ class Pix2TextEngine:
             )
             with self._process_lock:
                 self._active_process = process
+                cancelled_before_start = self._cancel_requested.is_set()
+            if cancelled_before_start:
+                self._stop_process(process)
+                raise OcrError("Local OCR was cancelled.")
             try:
                 stdout, stderr = process.communicate(
                     timeout=_PIX2TEXT_PROCESS_TIMEOUT
@@ -193,6 +209,8 @@ class Pix2TextEngine:
                     if self._active_process is process:
                         self._active_process = None
 
+        if self._cancel_requested.is_set():
+            raise OcrError("Local OCR was cancelled.")
         if process.returncode == 10:
             detail = stderr.strip() or "Pix2Text is not installed."
             raise OcrUnavailableError(f"{detail} {_PIX2TEXT_INSTALL_HINT}")
@@ -225,8 +243,11 @@ class Pix2TextEngine:
             process.wait(timeout=3)
 
     def cancel(self) -> None:
-        """Terminate an active isolated OCR process, if one is running."""
+        """Terminate the active OCR process, including a request not yet spawned."""
         with self._process_lock:
+            if not self._request_active:
+                return
+            self._cancel_requested.set()
             process = self._active_process
         if process is not None:
             self._stop_process(process)
@@ -279,15 +300,21 @@ class OcrService:
         path = Path(image_path)
         if not await asyncio.to_thread(path.is_file):
             raise OcrError("The image for OCR is no longer available. Capture or import it again.")
+        begin_request = getattr(self._engine, "begin_request", None)
+        end_request = getattr(self._engine, "end_request", None)
+        if callable(begin_request):
+            begin_request()
         try:
             raw_blocks = await asyncio.wait_for(
                 asyncio.to_thread(self._engine.recognize, path),
                 timeout=self._timeout,
             )
         except TimeoutError as exc:
+            cancel = getattr(self._engine, "cancel", None)
+            if callable(cancel):
+                cancel()
             raise OcrTimeoutError(
-                f"Local OCR timed out after {self._timeout:g} seconds. Try a smaller image or "
-                "increase the OCR timeout."
+                f"Local OCR timed out after {self._timeout:g} seconds. Try a smaller image."
             ) from exc
         except OcrError:
             raise
@@ -295,6 +322,9 @@ class OcrService:
             raise OcrError(
                 f"Local OCR failed ({type(exc).__name__}). Check the image and OCR installation."
             ) from exc
+        finally:
+            if callable(end_request):
+                end_request()
         formatted = format_ocr_blocks(
             raw_blocks,
             low_confidence_threshold=self._low_confidence_threshold,
