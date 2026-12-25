@@ -173,9 +173,6 @@ def _find_powershell_executable() -> str:
         if discovered:
             return discovered
 
-    # WSL's appendWindowsPath setting can be disabled or a shell profile can
-    # overwrite PATH. The standard Windows PowerShell path still works when
-    # WSL process interop itself is enabled.
     candidates = (
         Path("/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"),
         Path("/mnt/c/Windows/SysWOW64/WindowsPowerShell/v1.0/powershell.exe"),
@@ -188,11 +185,103 @@ def _find_powershell_executable() -> str:
     raise FileNotFoundError(
         "L.A.R.P.Y. could not locate Windows PowerShell. In WSL, check that "
         "/etc/wsl.conf contains [interop], enabled=true and "
-        "appendWindowsPath=true, and that your shell startup files do not "
-        "overwrite PATH. Then run 'wsl --shutdown' from Windows PowerShell "
-        "and reopen Ubuntu. See Microsoft's WSL command-interoperability "
-        "troubleshooting guide."
+        "appendWindowsPath=true, then run 'wsl --shutdown' from Windows."
     )
+
+
+def _capture_wsl_snapshot_path() -> str:
+    """Capture a region with Snipping Tool and return its path inside WSL."""
+    executable = _find_powershell_executable()
+    script = r"""
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+Add-Type -TypeDefinition @'
+using System.Runtime.InteropServices;
+public static class LarpyClipboardSequence {
+    [DllImport("user32.dll")]
+    public static extern uint GetClipboardSequenceNumber();
+}
+'@
+$before = [LarpyClipboardSequence]::GetClipboardSequenceNumber()
+Start-Process 'ms-screenclip:'
+$deadline = [DateTime]::UtcNow.AddSeconds(75)
+while ([DateTime]::UtcNow -lt $deadline) {
+    Start-Sleep -Milliseconds 250
+    $current = [LarpyClipboardSequence]::GetClipboardSequenceNumber()
+    if ($current -ne $before) {
+        try {
+            $image = [Windows.Forms.Clipboard]::GetImage()
+            if ($null -ne $image) {
+                $path = Join-Path $env:TEMP (
+                    'larpy-snapshot-' + [Guid]::NewGuid().ToString('N') + '.png'
+                )
+                $image.Save($path, [Drawing.Imaging.ImageFormat]::Png)
+                $image.Dispose()
+                [Console]::WriteLine($path)
+                exit 0
+            }
+        } catch {
+            # Clipboard image data can be rendered lazily; retry on the next tick.
+        }
+    }
+}
+exit 124
+"""
+    try:
+        result = subprocess.run(
+            [executable, "-NoLogo", "-NoProfile", "-NonInteractive", "-STA", "-Command", script],
+            capture_output=True,
+            text=True,
+            timeout=85,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(
+            "Windows Snipping Tool did not return a screenshot. Try Snapshot again."
+        ) from exc
+    except OSError as exc:
+        raise RuntimeError(
+            "WSL could not start Windows PowerShell. Check Windows process interop."
+        ) from exc
+
+    if result.returncode == 124:
+        raise RuntimeError(
+            "No screenshot was received. Select a region in Snipping Tool, "
+            "or press Esc to cancel, then try again."
+        )
+    if result.returncode != 0:
+        detail = result.stderr.strip() or result.stdout.strip()
+        raise RuntimeError(
+            f"Windows Snipping Tool failed (exit {result.returncode}). {detail}"
+        )
+
+    windows_path = next(
+        (line.strip() for line in reversed(result.stdout.splitlines()) if line.strip()),
+        "",
+    )
+    if not windows_path:
+        raise RuntimeError(
+            "Snipping Tool closed without returning an image. Select a region and retry."
+        )
+
+    try:
+        converted = subprocess.run(
+            ["wslpath", "-u", windows_path],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError(f"Could not convert the Windows screenshot path: {exc}") from exc
+
+    image_path = converted.stdout.strip()
+    if not image_path or not Path(image_path).is_file():
+        raise RuntimeError(
+            "Windows returned a screenshot path, but WSL cannot access the saved image."
+        )
+    return image_path
 
 
 def _build_runtime(settings: Settings) -> DesktopRuntime:
@@ -356,9 +445,7 @@ class CompanionWindow(QMainWindow):
         self._snip_clipboard_sequence = 0
         self._snip_clipboard_changed = False
         self._snip_wait_ticks = 0
-        self._wsl_snip_sequence = 0
-        self._wsl_snip_timer: QTimer | None = None
-        self._wsl_snip_ticks = 0
+        self._capture_geometry: Any | None = None
 
         self.setWindowTitle("L.A.R.P.Y.")
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
@@ -721,6 +808,12 @@ class CompanionWindow(QMainWindow):
                 self.connection_feedback.setText(startup_error)
             else:
                 self._set_status("READY")
+        elif name == "wsl_snip_capture":
+            image_path = str(result)
+            self._run_task(
+                "windows_snip_import",
+                lambda: self.runtime.import_image_path(image_path),
+            )
         elif name in ("import", "capture", "windows_snip_import", "ocr", "save_reader"):
             if name in ("capture", "windows_snip_import"):
                 self._restore_after_capture()
@@ -804,10 +897,17 @@ class CompanionWindow(QMainWindow):
         elif name == "ocr":
             self.ocr_button.setEnabled(True)
             self._set_reader_status(message)
+            self.chat_page_add_bubble(
+                "assistant", f"Screenshot captured, but local reading failed: {message}"
+            )
         elif name in ("import", "capture", "windows_snip_import"):
             if name in ("capture", "windows_snip_import"):
                 self._restore_after_capture()
             self._set_reader_status(message)
+        elif name == "wsl_snip_capture":
+            self._restore_after_capture()
+            self._set_status("SNAPSHOT FAILED")
+            self.chat_page_add_bubble("assistant", f"Snapshot failed: {message}")
         elif name == "bootstrap":
             QMessageBox.critical(self, "L.A.R.P.Y. could not start", message)
         else:
@@ -1089,8 +1189,10 @@ class CompanionWindow(QMainWindow):
     def _capture_screen(self) -> None:
         """Launch a real region snip and return the crop to the chat composer."""
         self._set_reader_status("Select a region. Press Esc to cancel.")
+        self._capture_geometry = self.geometry()
         self.snapshot_button.setEnabled(False)
         self.capture_button.setEnabled(False)
+        self._set_status("SNIPPING")
 
         if sys.platform == "win32":
             self.hide()
@@ -1111,106 +1213,9 @@ class CompanionWindow(QMainWindow):
             ),
         )
 
-    def _powershell(self, command: str) -> subprocess.CompletedProcess[str]:
-        executable = _find_powershell_executable()
-        try:
-            return subprocess.run(
-                [executable, "-NoProfile", "-STA", "-Command", command],
-                capture_output=True,
-                text=True,
-                timeout=8,
-                check=False,
-            )
-        except OSError as exc:
-            is_wsl, _wslg = detect_wsl_environment(os.environ)
-            if is_wsl:
-                raise RuntimeError(
-                    "Windows PowerShell was found but WSL could not launch it. "
-                    "Enable Windows process interop in /etc/wsl.conf "
-                    "([interop] enabled=true), then run 'wsl --shutdown' "
-                    "from Windows PowerShell and reopen Ubuntu. "
-                    f"Original error: {exc}"
-                ) from exc
-            raise
-
     def _begin_wsl_windows_snip(self) -> None:
-        """Use the Windows host snipper from WSL and bridge its clipboard image."""
-        try:
-            sequence_script = (
-                "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; "
-                "public static class LarpyClipboard { "
-                "[DllImport(\"user32.dll\")] public static extern uint GetClipboardSequenceNumber(); }'; "
-                "[LarpyClipboard]::GetClipboardSequenceNumber()"
-            )
-            result = self._powershell(sequence_script)
-            if result.returncode:
-                raise RuntimeError(result.stderr.strip() or "Could not read Windows clipboard.")
-            self._wsl_snip_sequence = int(result.stdout.strip().splitlines()[-1])
-            self._wsl_snip_ticks = 0
-            launch = self._powershell("Start-Process 'ms-screenclip:'")
-            if launch.returncode:
-                raise RuntimeError(launch.stderr.strip() or "Could not open Windows Snipping Tool.")
-            self._wsl_snip_timer = QTimer(self)
-            self._wsl_snip_timer.setInterval(350)
-            self._wsl_snip_timer.timeout.connect(self._poll_wsl_snip_clipboard)
-            self._wsl_snip_timer.start()
-        except Exception as exc:  # noqa: BLE001
-            self._restore_after_capture()
-            QMessageBox.warning(self, "Snapshot unavailable", str(exc))
-
-    def _poll_wsl_snip_clipboard(self) -> None:
-        self._wsl_snip_ticks += 1
-        sequence_script = (
-            "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; "
-            "public static class LarpyClipboard { "
-            "[DllImport(\"user32.dll\")] public static extern uint GetClipboardSequenceNumber(); }'; "
-            "[LarpyClipboard]::GetClipboardSequenceNumber()"
-        )
-        try:
-            result = self._powershell(sequence_script)
-            if result.returncode:
-                raise RuntimeError(result.stderr.strip() or "Could not read Windows clipboard.")
-            sequence = int(result.stdout.strip().splitlines()[-1])
-            if sequence != self._wsl_snip_sequence:
-                export_script = (
-                    "Add-Type -AssemblyName System.Windows.Forms; "
-                    "Add-Type -AssemblyName System.Drawing; "
-                    "$image=[Windows.Forms.Clipboard]::GetImage(); "
-                    "if ($null -ne $image) { "
-                    "$path=Join-Path $env:TEMP 'larpy-snapshot.png'; "
-                    "$image.Save($path,[Drawing.Imaging.ImageFormat]::Png); "
-                    "Write-Output $path }"
-                )
-                exported = self._powershell(export_script)
-                if exported.returncode:
-                    raise RuntimeError(exported.stderr.strip() or "Could not export screenshot.")
-                windows_path = exported.stdout.strip().splitlines()[-1]
-                converted = subprocess.run(
-                    ["wslpath", "-u", windows_path],
-                    capture_output=True, text=True, timeout=5, check=True,
-                )
-                image_path = converted.stdout.strip()
-                self._finish_wsl_snip()
-                self._run_task(
-                    "windows_snip_import",
-                    lambda: self.runtime.import_image_path(image_path),
-                )
-                return
-        except Exception as exc:  # noqa: BLE001
-            self._finish_wsl_snip()
-            self._set_reader_status(f"Snapshot failed: {exc}")
-            return
-
-        if self._wsl_snip_ticks >= 180:
-            self._finish_wsl_snip()
-            self._set_reader_status("No crop received. Press Snapshot and try again.")
-
-    def _finish_wsl_snip(self) -> None:
-        if self._wsl_snip_timer is not None:
-            self._wsl_snip_timer.stop()
-            self._wsl_snip_timer.deleteLater()
-            self._wsl_snip_timer = None
-        self._restore_after_capture()
+        """Run the entire Windows snip/clipboard wait off the GUI thread."""
+        self._run_task("wsl_snip_capture", _capture_wsl_snapshot_path)
 
     def _begin_windows_snip(self) -> None:
         """Invoke Win+Shift+S and wait for the selected image on the system clipboard."""
@@ -1304,7 +1309,17 @@ class CompanionWindow(QMainWindow):
     def _restore_after_capture(self) -> None:
         self.snapshot_button.setEnabled(True)
         self.capture_button.setEnabled(True)
+        saved_geometry = self._capture_geometry
         self.show()
+        if saved_geometry is not None:
+            self.setGeometry(saved_geometry)
+            QTimer.singleShot(
+                0,
+                lambda geometry=saved_geometry: (
+                    self.setGeometry(geometry) if self.isVisible() else None
+                ),
+            )
+        self._capture_geometry = None
         self.raise_()
         self.activateWindow()
 
