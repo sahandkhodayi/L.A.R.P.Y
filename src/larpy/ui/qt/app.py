@@ -310,7 +310,13 @@ class CompanionWindow(QMainWindow):
         self._drag_offset: QPoint | None = None
         self._streaming = False
         self._stream_text = ""
+        self._stream_display_text = ""
+        self._stream_pending_text = ""
         self._stream_browser: QTextBrowser | None = None
+        self._stream_timer = QTimer(self)
+        self._stream_timer.setInterval(28)
+        self._stream_timer.timeout.connect(self._reveal_stream_word)
+        self._pending_snapshot_text = ""
         self._current_extraction_id: int | None = None
         self._current_image_data: str | None = None
         self._state: dict[str, Any] = {}
@@ -434,7 +440,10 @@ class CompanionWindow(QMainWindow):
         composer_layout.setSpacing(6)
         self.composer = ComposerEdit()
         self.composer.setPlaceholderText("Message L.A.R.P.Y.  ·  Ask, solve, understand…")
-        self.composer.setFixedHeight(72)
+        self.composer.setMinimumHeight(44)
+        self.composer.setMaximumHeight(132)
+        self.composer.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.composer.textChanged.connect(self._resize_composer)
         self.composer.send_requested.connect(self._send_chat)
         composer_layout.addWidget(self.composer)
 
@@ -757,17 +766,28 @@ class CompanionWindow(QMainWindow):
         if event_type == "turn_started":
             self._streaming = True
             self._stream_text = ""
-            self._stream_browser = self.chat_page_add_bubble("assistant", "")
+            self._stream_display_text = ""
+            self._stream_pending_text = ""
+            self._stream_browser = self.chat_page_add_bubble("assistant", "Thinking…")
             self.chat_send_button.setVisible(False)
             self.chat_stop_button.setVisible(True)
             self._set_status("THINKING")
             self._set_page("chat")
         elif event_type == "text_delta":
             self._stream_text += str(event.get("text", ""))
+            self._stream_pending_text += str(event.get("text", ""))
+            if self._stream_browser is not None:
+                self._stream_browser.setPlainText(
+                    self._stream_display_text or "Thinking…"
+                )
+            if not self._stream_timer.isActive():
+                self._stream_timer.start()
+            self._set_status("WRITING")
+        elif event_type == "turn_complete":
+            self._stream_timer.stop()
+            self._stream_display_text = self._stream_text
             if self._stream_browser is not None:
                 self._stream_browser.setMarkdown(self._stream_text)
-                self._scroll_chat_to_bottom()
-        elif event_type == "turn_complete":
             self._streaming = False
             self.chat_send_button.setVisible(True)
             self.chat_stop_button.setVisible(False)
@@ -775,6 +795,7 @@ class CompanionWindow(QMainWindow):
             self._apply_state(event)
             self._set_status("READY")
         elif event_type == "turn_error":
+            self._stream_timer.stop()
             self._streaming = False
             self.chat_send_button.setVisible(True)
             self.chat_stop_button.setVisible(False)
@@ -783,6 +804,7 @@ class CompanionWindow(QMainWindow):
             self._stream_browser = None
             self._set_status("API ERROR")
         elif event_type == "turn_cancelled":
+            self._stream_timer.stop()
             self._streaming = False
             self.chat_send_button.setVisible(True)
             self.chat_stop_button.setVisible(False)
@@ -850,16 +872,25 @@ class CompanionWindow(QMainWindow):
         browser.setFrameShape(QFrame.Shape.NoFrame)
         browser.setStyleSheet("QTextBrowser { background: transparent; color: #e9e5f1; border: 0; }")
         browser.viewport().setStyleSheet("background: transparent;")
-        browser.setMinimumWidth(240)
-        browser.setMaximumHeight(330)
+        browser.setMinimumWidth(0)
+        browser.setMaximumWidth(292)
+        browser.setMaximumHeight(420)
+        browser.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        browser.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        browser.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         if role == "user":
             browser.setPlainText(content)
             row.addStretch(1)
-            row.addWidget(browser, 4)
+            row.addWidget(browser, 0, Qt.AlignmentFlag.AlignRight)
         else:
             browser.setMarkdown(content)
-            row.addWidget(browser, 4)
+            row.addWidget(browser, 0, Qt.AlignmentFlag.AlignLeft)
             row.addStretch(1)
+        browser.document().setDocumentMargin(1)
+        browser.document().adjustSize()
+        browser.setFixedHeight(
+            min(420, max(30, int(browser.document().size().height()) + 14))
+        )
         self.chat_messages_layout.insertWidget(max(0, self.chat_messages_layout.count() - 1), frame)
         return browser
 
@@ -904,10 +935,45 @@ class CompanionWindow(QMainWindow):
             bar.setValue(bar.maximum())
         QTimer.singleShot(20, scroll)
 
+    def _resize_composer(self) -> None:
+        document = self.composer.document()
+        line_height = self.composer.fontMetrics().lineSpacing()
+        lines = max(1, document.blockCount())
+        measured = int(document.size().height() * line_height / max(1, line_height))
+        target = max(44, min(132, measured + 22, lines * line_height + 22))
+        self.composer.setFixedHeight(target)
+
+    def _reveal_stream_word(self) -> None:
+        pending = self._stream_pending_text
+        if not pending or self._stream_browser is None:
+            if not pending:
+                self._stream_timer.stop()
+            return
+        # Reveal one complete word (including its following whitespace) per tick.
+        split_at = -1
+        for index, character in enumerate(pending):
+            if character.isspace():
+                split_at = index + 1
+                break
+        if split_at < 0:
+            # Keep an unfinished word buffered until the next provider chunk.
+            return
+        self._stream_display_text += pending[:split_at]
+        self._stream_pending_text = pending[split_at:]
+        self._stream_browser.setPlainText(self._stream_display_text)
+        self._scroll_chat_to_bottom()
+
     def _send_chat(self) -> None:
         text = self.composer.toPlainText().strip()
         if not text or self._streaming:
             return
+        if self._pending_snapshot_text:
+            text = (
+                f"{text}\n\n[Text extracted from the attached screenshot]\n"
+                f"{self._pending_snapshot_text}"
+            )
+            self._pending_snapshot_text = ""
+            self._set_reader_status("Screenshot text attached to your message.")
         self.composer.clear()
         self.chat_page_add_bubble("user", text)
         self._run_task("start_turn", lambda: self.runtime.start_turn(text))
