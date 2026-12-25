@@ -303,6 +303,19 @@ def test_pix2text_engine_uses_isolated_worker_on_posix(
     assert environment_seen["OMP_NUM_THREADS"] == "2"
 
 
+def test_pix2text_engine_latches_cancel_before_worker_starts() -> None:
+    engine = Pix2TextEngine()
+
+    engine.cancel()
+
+    with pytest.raises(OcrError, match="cancelled"):
+        engine.begin_request()
+
+    # The pre-start cancellation is consumed, so a later retry can proceed.
+    engine.begin_request()
+    engine.end_request()
+
+
 def test_pix2text_engine_can_cancel_active_worker(monkeypatch: pytest.MonkeyPatch) -> None:
     class FakeProcess:
         def __init__(self) -> None:
