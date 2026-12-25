@@ -32,7 +32,7 @@ python -m larpy
 
 On first launch, paste your TokenRouter API key. For a terminal-only environment, run `python -m larpy --tui`.
 
-WSLg can display the app, but it cannot capture arbitrary Windows-host application windows. In WSLg, use **Import image** for screenshots from Windows. The native Windows build uses the Windows capture backend.
+WSLg cannot capture Windows-host windows directly. The Chat Snapshot button now bridges to the Windows Snipping Tool through PowerShell, waits for the selected crop on the Windows clipboard, imports it locally, and runs Pix2Text OCR when installed. Only extracted text is included with your next chat message; the screenshot itself is not uploaded.
 
 ## API configuration
 
