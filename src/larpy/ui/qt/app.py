@@ -26,7 +26,7 @@ from larpy.reader import ReaderService
 from larpy.storage.sqlite import SQLiteConversationStore
 from larpy.ui.desktop.controller import DesktopRuntime, RuntimeInfo
 
-from PySide6.QtCore import QPoint, QRectF, QRunnable, Qt, QThreadPool, QTimer, Signal, QObject
+from PySide6.QtCore import QPoint, QRunnable, Qt, QThreadPool, QTimer, Signal, QObject
 from PySide6.QtGui import QIcon, QPixmap, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
