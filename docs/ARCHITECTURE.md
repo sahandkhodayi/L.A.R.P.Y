@@ -32,7 +32,9 @@ The Qt UI never calls the TokenRouter endpoint itself. It calls the existing `De
 - Compact floating default window (approximately 420×640) with an expand toggle, drag-to-move top bar, minimize/close and always-on-top control.
 - Open directly into Chat. Snapshot is a supporting tool; the chat composer exposes a small Study Tools menu.
 - Palette: near-black surfaces with restrained violet accents. Use the L.A.R.P.Y. wordmark only; no orb, mascot, dashboard or decorative hero illustration.
-- UI states include starting/ready/thinking/stopped/API error and Reader status. Do not invent completion while a background request is pending.
+- UI states include starting/ready/thinking/stopped/API error and Snapshot status. Do not invent completion while a background request is pending.
+- The title bar contains new chat, Settings and window controls; Snapshot and Tools are attached to the composer. There is no bottom tab bar or dashboard.
+- The transcript scroll viewport and its child widget must receive explicit dark styling. The empty state uses concise study starters so the default chat surface never appears as a blank system-colored rectangle.
 - Voice has intentionally been removed from the current UI.
 
 ## Chat and provider
