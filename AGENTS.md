@@ -1,61 +1,77 @@
 # L.A.R.P.Y. — Instructions for Coding Agents
 
-You are working in the L.A.R.P.Y. repository: a **Windows-first native Rust desktop personal AI assistant** powered by cloud LLM APIs. The product is a desktop application, not a website or terminal UI.
+L.A.R.P.Y. is a **native desktop AI companion**, not a website or a chatbot template. The current product UI is **PySide6 / Qt Widgets** and the current application backend is the retained Python service layer under `src/larpy/`. The Rust/Iced code under `crates/` is a preserved prototype; it is not required to run, test, or package the current app.
 
-## Product constraints
+## Product direction
 
-- **Native Rust desktop application.** The target UI is built with Iced (`iced` with the CPU `tiny-skia` renderer) using native widgets and Canvas drawing. No WebView, embedded browser, HTML/CSS/JavaScript frontend, Electron, Tauri, or PyWebView.
-- **No hosted website or web application.** Do not add GitHub Pages frontends, FastAPI/Render backends, browser clients, or hosted API deployment architecture.
-- **Cloud inference only.** Use the OpenAI-compatible TokenRouter route by default:
-  - Base URL: `https://api.tokenrouter.com/v1`
-  - Default model: `deepseek/deepseek-v4.1-flash-1214-free`
-  - Keep base URL, model, provider adapter, and credentials configurable. Never assume a provider from a model name.
-  - Do not require a local LLM, CUDA, or a capable GPU.
-- **Keep TokenRouter working.** The default route is text-only. Direct image understanding is disabled by default and must only be claimed after explicit verification.
-- **Local persistence.** Conversations, messages, Reader pages/OCR results, notes, and preferences live in local SQLite and local files unless the user explicitly sends content to the configured cloud provider.
-- **Privacy-first screen capture.** Capture is explicit, one-shot, user-initiated; show a local preview and require an explicit send action before any content leaves the machine. Never capture continuously or in the background.
-- **Tools and permissions.** The model may request tools; application code validates arguments with typed schemas, checks an allowlist, enforces timeouts and output limits, and requires explicit approval for sensitive/side-effecting actions. Never execute arbitrary model-generated shell commands or code.
-- **Voice is optional and explicit.** No always-on microphone. Voice input requires consent, records only while push-to-talk is active, and keeps audio local; only the transcript may be sent through the chat provider.
-- **Secrets stay out of source and display.** API keys come from `LARPY_API_KEY`/`.env` or the OS credential manager. Never log, print, commit, or show API keys.
-- **Preserve the Python reference for now.** `src/larpy/` and `tests/` are retained as a working feature reference until Rust parity is proven. The optional local CPU Pix2Text OCR worker intentionally stays Python behind the Rust `OcrEngine` boundary. Do not delete Python modules until their replacements are implemented and tested. Do not add new product features in Python; the Rust application is the target. Existing `index.html`, `api/`, and `render.yaml` are legacy reference artifacts only and must not be extended or treated as the product architecture.
+- **Small desktop companion.** Default to a compact floating window, never a full-screen dashboard. Keep an expanded workspace available, but make the compact view feel intentional.
+- **Not just chat.** Home should lead with the Reader/workbench. Chat is one tool. Preserve the Reader's central promise: capture/import a textbook page, formula, screenshot or error; show a local preview; extract text/LaTeX locally; let the user correct it; then explicitly send reviewed text to the model.
+- **Native UI only.** Use PySide6 Qt Widgets, QPainter and native platform APIs. No WebView, PyQtWebEngine, PySide6-WebEngine, Electron, Tauri, browser frontend, remote UI or hosted web app for the desktop product.
+- **Distinct identity.** L.A.R.P.Y. has an original orbital-lens/assistant identity. Do not replace it with a generic robot head, emoji mascot, gradient blob, stock AI illustrations or default chatbot components. Keep the visual language restrained and coherent.
+- **Voice is out of scope for now.** Do not add microphone capture, speech recognition or TTS until the user explicitly brings voice back.
+- **Cloud inference only.** No local LLM, GPU requirement or model download for chat. Use the existing OpenAI-compatible provider adapter and keep the provider settings configurable.
+- **Do not break the existing service layer.** Reuse `ConversationService`, `DesktopRuntime`, `ReaderService`, `SQLiteConversationStore`, capture/OCR modules and provider adapter. Do not rebuild a second networking or persistence stack in the UI.
+- **No arbitrary local execution.** Never add model-generated shell execution or unapproved side effects.
+
+## Default API route
+
+- Provider: `openai_compatible`
+- Base URL: `https://api.tokenrouter.com/v1`
+- Model: `deepseek/deepseek-v4.1-flash-1214-free`
+- Credential: `LARPY_API_KEY`; first-run setup and Settings store it in the current user's `~/.larpy/.env` file. Never log, print, commit, display or include the key in exceptions.
+- Requests use `POST {base_url}/chat/completions` with SSE streaming. The default route is treated as **text-only**. Do not upload screenshots or claim vision support unless a separate vision-capable route has been explicitly configured and verified.
+- Historical project verification of the user's TokenRouter key exists, but do not claim a current live connection is healthy unless the explicit Settings connection test succeeded in the current environment.
+
+## Reader privacy and OCR
+
+- Capture is explicit and one-shot. Never capture continuously or in the background.
+- A capture/import must be previewed locally. Sending content to the provider is a separate, explicit action.
+- The default flow sends only reviewed extracted text/LaTeX. Images stay on-device.
+- Pix2Text is an optional CPU OCR extra installed by maintainers/developers with `python -m pip install -e ".[ocr]"`. It may download model weights at first use. The base portable Windows app currently does **not** bundle the Pix2Text ML stack; clearly show an unavailable state rather than pretending OCR ran.
+- WSLg can display the app but cannot capture arbitrary Windows-host application windows. Offer image import as the WSLg path. Native Windows capture uses the Windows capture adapter.
+
+## Runtime and distribution
+
+- **Development runtime:** Python 3.11+ with PySide6 Essentials (Qt Widgets; no WebEngine) and the project dependencies.
+- **WSLg development launch:**
+  ```bash
+  python3 -m venv .venv
+  source .venv/bin/activate
+  python -m pip install -e .
+  python -m larpy
+  ```
+- **Terminal fallback:** `python -m larpy --tui`.
+- **Windows distribution:** PyInstaller one-folder package built by `scripts/package-windows.ps1` or the Windows GitHub Actions workflow. The portable ZIP bundles Python and Qt, so end users do not install Python, Rust, Cargo or WebView.
+- Do not state that the current ZIP is a signed installer or has an automatic updater. Neither is implemented.
+- Adding OCR models to the base Windows package is separate build work; do not silently turn the normal application into a multi-gigabyte download.
+
+## Architecture
+
+- `src/larpy/ui/qt/app.py`: native Qt widgets, theme, mascot, navigation, first-run key dialog and UI-to-runtime actions.
+- `src/larpy/ui/desktop/controller.py`: `DesktopRuntime`, background asyncio event-loop thread, streaming callbacks, Reader and history operations. Keep network I/O off the Qt GUI thread; use Qt worker threads for blocking wrappers.
+- `src/larpy/conversation/`: orchestration, prompt building, local conversation state and streaming lifecycle.
+- `src/larpy/providers/`: OpenAI-compatible/TokenRouter HTTP adapter, SSE parsing, response/error redaction and connection diagnostics.
+- `src/larpy/storage/`: SQLite conversations, messages and Reader extractions.
+- `src/larpy/reader.py`, `src/larpy/capture/`, `src/larpy/extraction/`: explicit capture/import, local image storage, OCR and LaTeX/text formatting.
+- `src/larpy/ui/app.py`: legacy Textual terminal interface, available only with `--tui`.
+- `src/larpy/ui/desktop/`: legacy PyWebView shell/assets kept for regression/reference tests only. Do not extend or launch it as the product UI.
+- `crates/`: historical Rust/Iced prototype. Do not require Cargo for the current app.
+- `api/`, `index.html`, `render.yaml`: historical website/API experiments. Do not extend these for the desktop product.
 
 ## Working protocol
 
-1. Inspect the repository, current branch, working tree, existing conventions, and tests before editing. Preserve uncommitted user work.
-2. Read `.agent/PROJECT_CONTEXT.md`, the architecture records in `.agent/decisions/`, and the relevant skill files.
-3. State a concise plan for non-trivial work, then implement it; do not stop at planning.
-4. Prefer small, typed, testable Rust modules and explicit interfaces. Keep UI, provider adapters, streaming, agent orchestration, tools/permissions, persistence, and configuration separated.
-5. Add or update tests for behavior changes. Mock external APIs and provider transports; tests must not require paid API calls, network access, or a GUI display.
-6. Run the available checks before claiming success: `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test`, and `cargo build --release`.
-7. Review your own diff for security, regressions, accidental scope expansion, and secrets.
-8. Report changed files, exact commands run, actual results, limitations, and follow-up work. At each milestone report what changed, files changed, tests actually executed, results, remaining limitations, and exact commands to run the application.
-
-## Engineering rules
-
-- Rust 2021 edition (workspace `rust-version = "1.80"` or current toolchain compatible).
-- Prefer ownership, explicit error types (`LarpyError`), typed schemas (`serde`/explicit validation), and `Result` over panics in runtime code.
-- Use async I/O for network calls, streaming, and cancellation where practical (`tokio`, `tokio-util::sync::CancellationToken`).
-- Handle provider-specific incompatibilities in provider adapters (`larpy-provider`), not throughout the application.
-- Use `tiny-skia`/CPU rendering so the desktop UI works without a GPU or WebView.
-- Do not add a framework or dependency without explaining why it is needed.
-- Keep the Python reference runnable when touching Python; do not delete Python modules or legacy behavior without verified Rust replacements.
-
-## Repo layout at a glance
-
-- `crates/larpy-core` — domain models, config, state, conversation orchestration, provider/store traits, tools/permissions, agent orchestration.
-- `crates/larpy-provider` — OpenAI-compatible/TokenRouter adapter, SSE parsing, redaction, diagnostics.
-- `crates/larpy-storage` — SQLite schema/migrations and store implementation.
-- `crates/larpy-reader` — local capture/import, optional Python Pix2Text OCR worker, math formatting, Reader workflow.
-- `crates/larpy-platform` — OS credential store, screen capture, platform info, external URL validation.
-- `crates/larpy-voice` — optional push-to-talk voice adapters and consent-gated service.
-- `crates/larpy-ui` — native Iced desktop UI: app state, backend worker bridge, views, mascot, theme, Markdown renderer.
-- `crates/larpy-app` — `larpy` desktop binary and diagnostics CLI.
-- `src/larpy`, `tests`, `pyproject.toml`, `.env.example` — retained Python reference and optional OCR worker setup.
+1. Inspect the branch, current working tree, existing patterns and related tests before edits. Preserve user changes.
+2. Read this file, `.agent/PROJECT_CONTEXT.md`, the current ADRs and relevant modules before making architectural changes.
+3. For non-trivial work, give a concise plan, then implement it. Do not stop at planning or leave the user with a prompt to run another agent.
+4. Keep UI, provider, conversation orchestration, Reader and persistence separated. Prefer typed interfaces and narrow changes.
+5. Tests must mock external APIs; no paid or live requests in automated tests, and tests must run without a display using `QT_QPA_PLATFORM=offscreen` if a Qt app is created.
+6. Run `pytest`, `ruff check src tests api scripts`, `ruff format --check src tests api scripts` and `mypy` when available. Run Python compile checks before packaging.
+7. Review changed files for race conditions, UI-thread blocking, secrets, screenshots sent without consent, unsupported image capabilities and user-data loss.
+8. Report exact commands run, their real results, package/artifact location and limitations. Never claim tests or live API checks passed unless they were actually executed.
 
 ## Git and user data
 
-- Never overwrite uncommitted user changes.
-- Never commit or push unless explicitly authorized.
-- Never run destructive Git commands or force-push.
-- Never read unrelated personal files.
-- Never upload files, screen contents, repository contents, or notes without a task-specific user request and required confirmation.
+- Never overwrite uncommitted user changes or push directly to `main` without explicit instruction.
+- Work on a clearly named feature branch and preserve a backup branch before risky migrations.
+- Never commit API keys, `.env` files, screenshots, OCR content, local SQLite databases, or personal conversation history.
+- Do not delete the Rust prototype, legacy reference UI or existing user data as part of this UI migration.
