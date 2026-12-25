@@ -233,3 +233,20 @@ def test_runtime_factory_uses_the_configured_tokenrouter_settings(tmp_path: Path
     assert runtime.info.model == "deepseek/deepseek-v4.1-flash-1214-free"
     assert runtime.info.credentials_configured is True
     runtime.shutdown()
+
+
+
+def test_snapshot_mini_window_is_compact_and_does_not_take_focus() -> None:
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    app = qt_app.QApplication.instance() or qt_app.QApplication([])
+    mini = qt_app.CaptureMiniWindow(qt_app.QIcon())
+
+    assert mini.width() == 60
+    assert mini.height() == 60
+    assert mini.windowFlags() & qt_app.Qt.WindowType.WindowDoesNotAcceptFocus
+    assert mini.testAttribute(qt_app.Qt.WidgetAttribute.WA_ShowWithoutActivating)
+
+    mini.close()
+    assert app is not None

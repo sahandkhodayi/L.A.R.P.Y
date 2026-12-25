@@ -29,7 +29,7 @@ from larpy.reader import ReaderService
 from larpy.storage.sqlite import SQLiteConversationStore
 from larpy.ui.desktop.controller import DesktopRuntime, RuntimeInfo
 
-from PySide6.QtCore import QPoint, QRunnable, Qt, QThreadPool, QTimer, Signal, QObject
+from PySide6.QtCore import QPoint, QSize, QRunnable, Qt, QThreadPool, QTimer, Signal, QObject
 from PySide6.QtGui import QIcon, QPixmap, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
@@ -46,6 +46,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
+    QSizeGrip,
     QSizePolicy,
     QStackedWidget,
     QTextBrowser,
@@ -423,6 +424,13 @@ def _install_ocr_cpu() -> dict[str, str]:
                 "torch", "torchvision",
             ],
             [sys.executable, "-m", "pip", "install", "-e", ".[ocr]"],
+            [
+                sys.executable,
+                "-c",
+                "from transformers.utils import is_tf_available; "
+                "from pix2text import Pix2Text; "
+                "print('Pix2Text and Transformers imports OK', is_tf_available())",
+            ],
         ]
     else:
         raise RuntimeError(
@@ -483,6 +491,48 @@ class UiSignals(QObject):
     worker_finished = Signal(str)
 
 
+class CaptureMiniWindow(QWidget):
+    """Tiny L.A.R.P.Y. mascot marker shown while the desktop snipping UI is active."""
+
+    def __init__(self, icon: QIcon) -> None:
+        flags = (
+            Qt.WindowType.Tool
+            | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowDoesNotAcceptFocus
+        )
+        super().__init__(None, flags)
+        self.setWindowTitle("L.A.R.P.Y. · Snapshot mode")
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setFixedSize(60, 60)
+        self.setToolTip("L.A.R.P.Y. is in Snapshot mode · press Esc to cancel")
+
+        frame = QFrame(self)
+        frame.setObjectName("capture-mascot")
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(frame)
+
+        layout = QHBoxLayout(frame)
+        layout.setContentsMargins(6, 6, 6, 6)
+        mascot = QLabel(frame)
+        mascot.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        pixmap = icon.pixmap(QSize(44, 44))
+        if not pixmap.isNull():
+            mascot.setPixmap(pixmap)
+        else:
+            mascot.setText("L")
+        layout.addWidget(mascot)
+        self.setStyleSheet(
+            "QFrame#capture-mascot {"
+            "background: rgba(15,13,22,238);"
+            "border: 1px solid #66517f;"
+            "border-radius: 19px;"
+            "}"
+            "QLabel { background: transparent; color: #e7dcff;"
+            "font-size: 24px; font-weight: 900; }"
+        )
 
 
 class ApiKeyDialog(QDialog):
@@ -574,7 +624,7 @@ class CompanionWindow(QMainWindow):
         self._allow_close = False
         self._close_finalizing = False
         self._capture_geometry: Any | None = None
-        self._capture_restore_pending = False
+        self._capture_mini: CaptureMiniWindow | None = None
 
         self.setWindowTitle("L.A.R.P.Y.")
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
@@ -604,6 +654,18 @@ class CompanionWindow(QMainWindow):
         for page in (self.chat_page, self.reader_page, self.settings_page):
             self.pages.addWidget(page)
         root.addWidget(self.pages, 1)
+        footer = QHBoxLayout()
+        footer.setContentsMargins(0, 0, 0, 0)
+        footer.addStretch(1)
+        self.size_grip = QSizeGrip(shell)
+        self.size_grip.setFixedSize(16, 16)
+        self.size_grip.setToolTip("Drag to resize L.A.R.P.Y.")
+        footer.addWidget(
+            self.size_grip,
+            0,
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom,
+        )
+        root.addLayout(footer)
         self.setStyleSheet(APP_STYLE)
         self._set_page("chat")
         self._run_task("bootstrap", self.runtime.bootstrap)
@@ -1514,29 +1576,42 @@ class CompanionWindow(QMainWindow):
             self._run_task("import", lambda: self.runtime.import_image_path(path))
 
     def _capture_screen(self) -> None:
-        """Launch a real region snip and return the crop to the chat composer."""
+        """Switch to the tiny L.A.R.P.Y. mascot while the desktop selector is active."""
         self._set_reader_status("Select a region. Press Esc to cancel.")
         self._capture_geometry = self.geometry()
         self.snapshot_button.setEnabled(False)
         self.capture_button.setEnabled(False)
         self._set_status("SNIPPING")
+        self._enter_capture_mode()
 
         is_wsl, _wslg = detect_wsl_environment(os.environ)
         if sys.platform == "win32" or is_wsl:
-            self.hide()
-            QTimer.singleShot(250, self._begin_windows_region_capture)
+            QTimer.singleShot(350, self._begin_windows_region_capture)
             return
 
-        self.hide()
         QTimer.singleShot(
-            250,
+            350,
             lambda: self._run_task(
                 "capture", lambda: self.runtime.capture_page(prefer_region=True)
             ),
         )
 
+    def _enter_capture_mode(self) -> None:
+        """Hide the full companion and leave only its small mascot in a screen corner."""
+        screen = self.screen() or QApplication.primaryScreen()
+        available = screen.availableGeometry() if screen is not None else None
+        mini = CaptureMiniWindow(self.windowIcon())
+        self._capture_mini = mini
+        self.hide()
+        if available is not None:
+            mini.move(
+                available.right() - mini.width() - 18,
+                available.bottom() - mini.height() - 24,
+            )
+        mini.show()
+
     def _begin_windows_region_capture(self) -> None:
-        """Run the adjustable Windows desktop selector outside the Qt GUI thread."""
+        """Run the native Windows desktop selector outside the Qt GUI thread."""
         is_wsl, _wslg = detect_wsl_environment(os.environ)
         self._run_task(
             "windows_region_capture",
@@ -1545,31 +1620,19 @@ class CompanionWindow(QMainWindow):
 
     def _restore_after_capture(self, *, reenable_actions: bool = True) -> None:
         self._drag_offset = None
-        self._capture_restore_pending = False
         if reenable_actions:
             self.snapshot_button.setEnabled(True)
             self.capture_button.setEnabled(True)
-        saved_geometry = self._capture_geometry
+        mini = self._capture_mini
+        self._capture_mini = None
+        if mini is not None:
+            mini.close()
+            mini.deleteLater()
+        self._capture_geometry = None
         self.setWindowState(Qt.WindowState.WindowNoState)
         self.showNormal()
-        if saved_geometry is not None:
-            self.setGeometry(saved_geometry)
-            self._capture_restore_pending = True
-            QTimer.singleShot(
-                140,
-                lambda geometry=saved_geometry: self._correct_capture_geometry(geometry),
-            )
-        self._capture_geometry = None
         self.raise_()
         self.activateWindow()
-
-    def _correct_capture_geometry(self, geometry: Any) -> None:
-        """Correct a WSLg remap once, unless the user has started moving the app."""
-        if not self._capture_restore_pending:
-            return
-        self._capture_restore_pending = False
-        if self.isVisible() and not self.isMinimized():
-            self.setGeometry(geometry)
 
     def _set_reader_content(self, extraction: dict[str, Any]) -> None:
         identifier = extraction.get("id")
@@ -1830,8 +1893,15 @@ class CompanionWindow(QMainWindow):
 
     def _topbar_mouse_press(self, event: Any) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
-            # A user drag always wins over the one-shot post-capture geometry fix.
-            self._capture_restore_pending = False
+            handle = self.windowHandle()
+            if handle is not None:
+                try:
+                    if handle.startSystemMove():
+                        self._drag_offset = None
+                        event.accept()
+                        return
+                except (AttributeError, RuntimeError):
+                    pass
             self._drag_offset = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
 
     def _topbar_mouse_move(self, event: Any) -> None:
