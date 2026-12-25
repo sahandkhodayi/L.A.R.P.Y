@@ -13,7 +13,10 @@ fn sse_parser_handles_split_utf8_lines_crlf_comments_and_multiline_data() {
     payloads.extend(parser.finish());
     assert_eq!(
         payloads,
-        vec!["first line\nsecond line".to_string(), "{\"text\":\"héllo\"}".to_string()]
+        vec![
+            "first line\nsecond line".to_string(),
+            "{\"text\":\"héllo\"}".to_string()
+        ]
     );
     assert!(parser.saw_data());
     assert!(parser.probe_lines().is_empty());
@@ -32,7 +35,10 @@ fn sse_parser_exposes_probe_for_non_sse_error_body() {
 #[test]
 fn sanitize_detail_redacts_keys_bearer_tokens_and_truncates() {
     let key = "sk-super-secret";
-    let raw = format!("Authorization: Bearer abc.def-123 key={key}   extra\nline {}", "z".repeat(400));
+    let raw = format!(
+        "Authorization: Bearer abc.def-123 key={key}   extra\nline {}",
+        "z".repeat(400)
+    );
     let cleaned = sanitize_detail(&raw, key);
     assert!(!cleaned.contains(key));
     assert!(cleaned.contains("[REDACTED]"));

@@ -1,9 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use chrono::Utc;
-use larpy_core::models::{
-    ExtractionBlock, ExtractionWarning, MessageSource, NewExtraction, Role,
-};
+use larpy_core::models::{ExtractionBlock, ExtractionWarning, MessageSource, NewExtraction, Role};
 use larpy_core::preferences::AppPreferences;
 use larpy_core::store::ExtractionResultUpdate;
 use larpy_core::LarpyStore;
@@ -71,11 +69,15 @@ fn new_database_has_schema_version_four_and_persists_across_reopen() {
         store
             .add_message(conversation.id, Role::Assistant, "Hi!", None)
             .unwrap();
-        let extraction = store.create_extraction(&sample_new_extraction("cap1")).unwrap();
+        let extraction = store
+            .create_extraction(&sample_new_extraction("cap1"))
+            .unwrap();
         assert_eq!(extraction.id, 1);
-        let mut prefs = AppPreferences::default();
-        prefs.theme = "amber".into();
-        prefs.voice_consent = true;
+        let prefs = AppPreferences {
+            theme: "amber".into(),
+            voice_consent: true,
+            ..Default::default()
+        };
         store.save_preferences(&prefs).unwrap();
     }
     let store = SqliteStore::open(&db).unwrap();
@@ -224,7 +226,10 @@ fn migrates_v3_database_with_reader_and_source_data_intact() {
     let source = messages[0].source.clone().unwrap();
     assert_eq!(source.kind, "extraction:explain");
     assert_eq!(source.extraction_id, Some(7));
-    let record = store.get_extraction_by_capture_id("capture-abc").unwrap().unwrap();
+    let record = store
+        .get_extraction_by_capture_id("capture-abc")
+        .unwrap()
+        .unwrap();
     assert_eq!(record.id, 1);
     assert_eq!(record.conversation_id, Some(1));
     assert_eq!(record.markdown, "Solve $x^2$");
@@ -276,19 +281,23 @@ fn conversation_search_and_crud_work() {
     assert_eq!(store.search_conversations("bread", 20).unwrap().len(), 1);
     assert_eq!(store.search_conversations("100%", 20).unwrap().len(), 1);
     assert_eq!(store.search_conversations("x_1", 20).unwrap().len(), 1);
-    assert!(store.search_conversations("no-such-term", 20).unwrap().is_empty());
+    assert!(store
+        .search_conversations("no-such-term", 20)
+        .unwrap()
+        .is_empty());
     assert_eq!(store.search_conversations("  ", 20).unwrap().len(), 2);
 
     let messages = store.get_messages(second.id).unwrap();
     assert_eq!(messages[1].source.as_ref().unwrap().kind, "extraction:quiz");
     assert_eq!(messages[1].source.as_ref().unwrap().extraction_id, Some(3));
 
-    let renamed = store.rename_conversation(second.id, "Baking").unwrap().unwrap();
+    let renamed = store
+        .rename_conversation(second.id, "Baking")
+        .unwrap()
+        .unwrap();
     assert_eq!(renamed.title, "Baking");
     assert!(store.rename_conversation(9999, "x").unwrap().is_none());
-    assert!(store
-        .add_message(9999, Role::User, "orphan", None)
-        .is_err());
+    assert!(store.add_message(9999, Role::User, "orphan", None).is_err());
     assert!(store.delete_conversation(first.id).unwrap());
     assert!(!store.delete_conversation(first.id).unwrap());
     assert!(store.get_messages(first.id).unwrap().is_empty());
@@ -299,7 +308,9 @@ fn conversation_search_and_crud_work() {
 fn extraction_lifecycle_and_metadata_roundtrip() {
     let (dir, db) = temp_db("reader");
     let store = SqliteStore::open(&db).unwrap();
-    let created = store.create_extraction(&sample_new_extraction("cap-a")).unwrap();
+    let created = store
+        .create_extraction(&sample_new_extraction("cap-a"))
+        .unwrap();
     let conversation = store.create_conversation("Chat").unwrap();
     let message = store
         .add_message(conversation.id, Role::User, "Explain", None)
@@ -343,7 +354,10 @@ fn extraction_lifecycle_and_metadata_roundtrip() {
         .set_extraction_image(created.id, Some("/data/captures/saved/a.png"), Some("sha"))
         .unwrap()
         .unwrap();
-    assert_eq!(saved.image_path.as_deref(), Some("/data/captures/saved/a.png"));
+    assert_eq!(
+        saved.image_path.as_deref(),
+        Some("/data/captures/saved/a.png")
+    );
     let linked = store
         .link_extraction(created.id, conversation.id, message.id, "sent")
         .unwrap()
@@ -366,11 +380,22 @@ fn extraction_lifecycle_and_metadata_roundtrip() {
         .update_extraction_markdown(created.id, "x", None)
         .unwrap()
         .is_none());
-    assert!(store.set_extraction_status(created.id, "ready", None).unwrap().is_none());
-    assert!(store.set_extraction_image(created.id, None, None).unwrap().is_none());
-    assert!(store.link_extraction(created.id, 1, 1, "sent").unwrap().is_none());
+    assert!(store
+        .set_extraction_status(created.id, "ready", None)
+        .unwrap()
+        .is_none());
+    assert!(store
+        .set_extraction_image(created.id, None, None)
+        .unwrap()
+        .is_none());
+    assert!(store
+        .link_extraction(created.id, 1, 1, "sent")
+        .unwrap()
+        .is_none());
 
-    let second = store.create_extraction(&sample_new_extraction("cap-b")).unwrap();
+    let second = store
+        .create_extraction(&sample_new_extraction("cap-b"))
+        .unwrap();
     let cleared = store.clear_extractions().unwrap();
     assert_eq!(cleared.len(), 1);
     assert_eq!(cleared[0].id, second.id);
@@ -409,7 +434,10 @@ fn preferences_import_legacy_desktop_json_without_overwriting() {
     let fresh = temp_db("prefs2");
     let store2 = SqliteStore::open(&fresh.1).unwrap();
     assert!(!store2.import_legacy_desktop_json(&invalid).unwrap());
-    assert_eq!(store2.load_preferences().unwrap(), AppPreferences::default());
+    assert_eq!(
+        store2.load_preferences().unwrap(),
+        AppPreferences::default()
+    );
     let serialized = AppPreferences::default().to_json_pretty();
     assert!(!serialized.contains("api_key"));
     std::fs::remove_dir_all(dir).unwrap();
@@ -434,7 +462,9 @@ fn open_errors_are_reported_safely() {
     let dir_as_db = dir.join("a-directory");
     std::fs::create_dir_all(&dir_as_db).unwrap();
     let error = SqliteStore::open(&dir_as_db).unwrap_err();
-    assert!(error.to_string().contains("Could not open the conversation database"));
+    assert!(error
+        .to_string()
+        .contains("Could not open the conversation database"));
     assert!(!Path::new(&db).exists());
     std::fs::remove_dir_all(dir).unwrap();
 }

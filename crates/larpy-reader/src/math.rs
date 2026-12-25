@@ -112,9 +112,7 @@ fn looks_like_symbol(token: &str) -> bool {
         return false;
     }
     let ch = trimmed.chars().next().unwrap_or(' ');
-    ch.is_ascii_alphanumeric()
-        || "\u{0370}-\u{03ff}∞∑∫√".contains(ch)
-        || ch == 'π'
+    ch.is_ascii_alphanumeric() || "\u{0370}-\u{03ff}∞∑∫√".contains(ch) || ch == 'π'
 }
 
 fn wrap_group(text: &str) -> String {
@@ -327,7 +325,11 @@ fn format_latex(input: &str) -> String {
                         if index.is_empty() {
                             out.push_str(&format!("√{}", wrap_group(&body)));
                         } else {
-                            out.push_str(&format!("{}√{}", superscript_or_caret(&index), wrap_group(&body)));
+                            out.push_str(&format!(
+                                "{}√{}",
+                                superscript_or_caret(&index),
+                                wrap_group(&body)
+                            ));
                         }
                     }
                     "text" | "mathrm" | "mathbf" | "mathit" | "operatorname" | "textbf"

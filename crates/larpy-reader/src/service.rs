@@ -76,9 +76,7 @@ impl ReaderService {
         filename: Option<&str>,
         bytes: &[u8],
     ) -> Result<ExtractionRecord, LarpyError> {
-        let imported = self
-            .captures
-            .import_bytes(bytes, source_kind, filename)?;
+        let imported = self.captures.import_bytes(bytes, source_kind, filename)?;
         let mut input = NewExtraction::new(
             imported.capture_id,
             imported.captured_at,
@@ -178,16 +176,20 @@ impl ReaderService {
             Ok(output) => match format_ocr_outcome(output, self.low_confidence_threshold) {
                 Ok(outcome) => outcome,
                 Err(error) => {
-                    let _ = self
-                        .store
-                        .set_extraction_status(record.id, ExtractionStatus::Failed.as_str(), None);
+                    let _ = self.store.set_extraction_status(
+                        record.id,
+                        ExtractionStatus::Failed.as_str(),
+                        None,
+                    );
                     return Err(error);
                 }
             },
             Err(error) => {
-                let _ = self
-                    .store
-                    .set_extraction_status(record.id, ExtractionStatus::Failed.as_str(), None);
+                let _ = self.store.set_extraction_status(
+                    record.id,
+                    ExtractionStatus::Failed.as_str(),
+                    None,
+                );
                 return Err(error);
             }
         };

@@ -40,5 +40,8 @@ pub enum AppEvent {
     Transcript(TranscriptResult),
     ConnectionTested(Result<ConnectionTestResult, String>),
     PreferencesChanged(AppPreferences),
-    StudyModeRequested { extraction_id: i64, mode: ReaderMode },
+    StudyModeRequested {
+        extraction_id: i64,
+        mode: ReaderMode,
+    },
 }

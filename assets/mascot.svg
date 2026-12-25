@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="160" height="160" role="img" aria-label="Lark, the L.A.R.P.Y. lantern-archivist companion">
+  <title>Lark — L.A.R.P.Y. companion</title>
+  <desc>Original vector mascot: a hooded desk companion with a diamond crest, visor eyes and fin wings.</desc>
+  <defs>
+    <radialGradient id="glow" cx="50%" cy="45%" r="55%">
+      <stop offset="0%" stop-color="#4fd8c8" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#4fd8c8" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <ellipse cx="80" cy="145" rx="34" ry="4.5" fill="#000" opacity="0.34"/>
+  <circle cx="80" cy="80" r="65" fill="url(#glow)" stroke="#a4c0d0" stroke-opacity="0.14"/>
+  <circle cx="145" cy="80" r="2.4" fill="#4fd8c8" opacity="0.55"/>
+  <g>
+    <rect x="18" y="68" width="14" height="29" rx="7" fill="#192731" stroke="#4fd8c8" stroke-opacity="0.42"/>
+    <rect x="128" y="68" width="14" height="29" rx="7" fill="#192731" stroke="#4fd8c8" stroke-opacity="0.42"/>
+    <line x1="80" y1="29" x2="80" y2="22" stroke="#4fd8c8" stroke-width="1.8" stroke-linecap="round"/>
+    <circle cx="80" cy="14.5" r="12" fill="#4fd8c8" opacity="0.09"/>
+    <path d="M80 5.5 L88 14.5 L80 23.5 L72 14.5 Z" fill="#4fd8c8"/>
+    <rect x="33" y="28" width="94" height="104" rx="38" fill="#131e27" stroke="#4fd8c8" stroke-opacity="0.5" stroke-width="1.6"/>
+    <rect x="43" y="37" width="16" height="48" rx="8" fill="#fff" opacity="0.035"/>
+    <rect x="44" y="60" width="72" height="34" rx="17" fill="#070d12" stroke="#4fd8c8" stroke-opacity="0.72" stroke-width="1.5"/>
+    <rect x="61.5" y="71" width="9" height="13" rx="4.5" fill="#a8f4ec"/>
+    <rect x="89.5" y="71" width="9" height="13" rx="4.5" fill="#a8f4ec"/>
+    <rect x="68" y="110" width="24" height="4" rx="2" fill="#4fd8c8" opacity="0.36"/>
+  </g>
+</svg>

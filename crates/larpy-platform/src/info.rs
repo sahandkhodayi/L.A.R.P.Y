@@ -49,7 +49,11 @@ pub fn detect_with(
             ],
         };
     }
-    #[cfg(any(target_os = "linux", target_os = "macos", not(any(target_os = "windows", target_os = "linux", target_os = "macos"))))]
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "macos",
+        not(any(target_os = "windows", target_os = "linux", target_os = "macos"))
+    ))]
     {
         let platform = if cfg!(target_os = "linux") {
             "linux"
@@ -60,7 +64,9 @@ pub fn detect_with(
         };
         let is_wsl = detect_is_wsl(env, proc_version);
         let display_server = detect_display_server(env, x11_dir);
-        let wslg = is_wsl && display_server != "none" && (env.contains_key("WAYLAND_DISPLAY") || wslg_mount.exists());
+        let wslg = is_wsl
+            && display_server != "none"
+            && (env.contains_key("WAYLAND_DISPLAY") || wslg_mount.exists());
         let mut notes = Vec::new();
         if wslg {
             notes.push(
@@ -112,7 +118,11 @@ pub fn detect_is_wsl(env: &HashMap<String, String>, proc_version: Option<&str>) 
 }
 
 fn wayland_available(env: &HashMap<String, String>) -> bool {
-    let Some(wayland) = env.get("WAYLAND_DISPLAY").map(|v| v.trim()).filter(|v| !v.is_empty()) else {
+    let Some(wayland) = env
+        .get("WAYLAND_DISPLAY")
+        .map(|v| v.trim())
+        .filter(|v| !v.is_empty())
+    else {
         return false;
     };
     if Path::new(wayland).is_absolute() {
@@ -130,7 +140,11 @@ fn wayland_available(env: &HashMap<String, String>) -> bool {
 }
 
 fn x11_available(env: &HashMap<String, String>, x11_dir: &Path) -> bool {
-    let Some(display) = env.get("DISPLAY").map(|v| v.trim()).filter(|v| !v.is_empty()) else {
+    let Some(display) = env
+        .get("DISPLAY")
+        .map(|v| v.trim())
+        .filter(|v| !v.is_empty())
+    else {
         return false;
     };
     if !display.starts_with(':') {

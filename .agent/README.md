@@ -6,9 +6,10 @@ This directory contains project-specific operating instructions for AI coding ag
 
 1. Read `../AGENTS.md` for repository-wide rules.
 2. Read `PROJECT_CONTEXT.md` for product goals and architecture constraints.
-3. Before implementation, use `prompts/implement.md`.
-4. Before reviewing changes, use `prompts/review.md`.
-5. Load the relevant skills under `skills/` for the task.
+3. Read the architecture records in `decisions/` (currently `ADR-0001-native-gui-toolkit.md`).
+4. Before implementation, use `prompts/implement.md`.
+5. Before reviewing changes, use `prompts/review.md`.
+6. Load the relevant skills under `skills/` for the task (`rust-quality`, `security-privacy`, `llm-agent-engineering`; `python-quality` only for retained Python reference/OCR worker changes).
 
 ## Rules
 
@@ -17,3 +18,4 @@ This directory contains project-specific operating instructions for AI coding ag
 - Do not invent completed work. Run checks and report exact results.
 - Keep changes scoped to the requested task.
 - Never commit, push, publish, or perform destructive operations unless the user explicitly asks.
+- The target application is native Rust/Iced; never introduce WebView/browser/hosted-web architecture. Keep the Python implementation runnable as a reference until Rust parity is proven, and keep the optional Pix2Text OCR worker in Python.

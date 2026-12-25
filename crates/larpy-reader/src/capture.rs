@@ -79,7 +79,9 @@ pub fn validate_image_bytes(bytes: &[u8]) -> Result<ValidatedImage, LarpyError> 
         .into_dimensions()
         .map_err(|_| LarpyError::Capture("The file is not a valid or readable image.".into()))?;
     if width == 0 || height == 0 {
-        return Err(LarpyError::Capture("The image has invalid dimensions.".into()));
+        return Err(LarpyError::Capture(
+            "The image has invalid dimensions.".into(),
+        ));
     }
     if u64::from(width) * u64::from(height) > MAX_IMAGE_PIXELS {
         return Err(LarpyError::Capture(
@@ -129,10 +131,7 @@ pub fn preview_png_from_path(path: &Path, max_dimension: u32) -> Result<PreviewI
 }
 
 fn format_capture_time(value: DateTime<Utc>) -> String {
-    value
-        .with_timezone(&Local)
-        .format("%H:%M")
-        .to_string()
+    value.with_timezone(&Local).format("%H:%M").to_string()
 }
 
 pub fn format_source_label(
@@ -257,7 +256,9 @@ impl Captures {
         }
         let validated = validate_image_bytes(bytes)?;
         let capture_id = Uuid::new_v4().simple().to_string();
-        let temp_path = self.temp_dir.join(format!("{capture_id}.{}", validated.extension));
+        let temp_path = self
+            .temp_dir
+            .join(format!("{capture_id}.{}", validated.extension));
         std::fs::write(&temp_path, bytes).map_err(|error| {
             LarpyError::Capture(format!("Could not store the captured image: {error}"))
         })?;
@@ -302,7 +303,9 @@ impl Captures {
         };
         let target = self.saved_dir.join(name);
         std::fs::copy(temp_path, &target).map_err(|error| {
-            LarpyError::Capture(format!("Could not save the captured image locally: {error}"))
+            LarpyError::Capture(format!(
+                "Could not save the captured image locally: {error}"
+            ))
         })?;
         restrict_file(&target);
         Ok(target)

@@ -1,5 +1,6 @@
 //! Provider-neutral domain models, configuration, state and conversation logic.
 
+pub mod agent;
 pub mod config;
 pub mod conversation;
 pub mod error;
@@ -12,6 +13,9 @@ pub mod reader_modes;
 pub mod secrets;
 pub mod state;
 pub mod store;
+pub mod tools;
+
+pub use agent::{AgentOrchestrator, ToolExecutionResult, DEFAULT_MAX_TOOL_CALLS_PER_TURN};
 
 pub use config::{
     default_base_url, default_model, default_system_prompt, load_dotenv_into, validate_base_url,
@@ -28,3 +32,7 @@ pub use preferences::AppPreferences;
 pub use provider::{ChatProvider, ChatRequest, ProviderStream, UnconfiguredProvider};
 pub use state::AssistantState;
 pub use store::{ExtractionResultUpdate, LarpyStore};
+pub use tools::{
+    default_policy, default_registry, ApprovalDecision, ArgSpec, ArgType, PermissionPolicy, Tool,
+    ToolArgs, ToolCall, ToolDefinition, ToolError, ToolOutput, ToolRegistry, ToolSensitivity,
+};

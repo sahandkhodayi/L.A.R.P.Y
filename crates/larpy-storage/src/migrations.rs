@@ -108,9 +108,8 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), LarpyError> {
                 "Could not initialize the conversation database: {exc}"
             ))
         })?;
-        conn.pragma_update(None, "user_version", 1).map_err(|exc| {
-            LarpyError::Storage(format!("Could not set database version: {exc}"))
-        })?;
+        conn.pragma_update(None, "user_version", 1)
+            .map_err(|exc| LarpyError::Storage(format!("Could not set database version: {exc}")))?;
     }
     let start = if current == 0 { 1 } else { current };
     for target in (start + 1)..=SCHEMA_VERSION {

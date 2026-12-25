@@ -338,7 +338,9 @@ impl ConversationService {
         }
         if partial.trim().is_empty() {
             return Err(TurnFailure::Failed {
-                error: LarpyError::ProviderResponse("The provider returned an empty response.".into()),
+                error: LarpyError::ProviderResponse(
+                    "The provider returned an empty response.".into(),
+                ),
                 partial,
             });
         }
@@ -350,7 +352,10 @@ impl ConversationService {
                 partial,
             });
         };
-        match self.store.add_message(conversation.id, Role::Assistant, &partial, None) {
+        match self
+            .store
+            .add_message(conversation.id, Role::Assistant, &partial, None)
+        {
             Ok(stored) => {
                 self.conversation = Some(Conversation {
                     updated_at: stored.created_at,
@@ -471,7 +476,8 @@ impl ConversationService {
                 updated_at: stored.created_at,
                 ..conversation
             });
-            self.messages.push(ChatMessage::new(Role::User, text.to_string()));
+            self.messages
+                .push(ChatMessage::new(Role::User, text.to_string()));
             self.records.push(stored.clone());
             self.link_source(source, stored.id);
         } else {
@@ -483,7 +489,8 @@ impl ConversationService {
                 updated_at: stored.created_at,
                 ..conversation
             });
-            self.messages.push(ChatMessage::new(Role::User, text.to_string()));
+            self.messages
+                .push(ChatMessage::new(Role::User, text.to_string()));
             self.records.push(stored.clone());
             self.link_source(source, stored.id);
         }

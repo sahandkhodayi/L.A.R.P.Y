@@ -67,7 +67,10 @@ fn restrict_permissions(_path: &Path, _mode: u32) {}
 fn restrict_database_permissions(path: &Path) {
     restrict_permissions(path, 0o600);
     for suffix in ["-wal", "-shm"] {
-        restrict_permissions(&PathBuf::from(format!("{}{}", path.display(), suffix)), 0o600);
+        restrict_permissions(
+            &PathBuf::from(format!("{}{}", path.display(), suffix)),
+            0o600,
+        );
     }
 }
 
@@ -102,9 +105,7 @@ impl SqliteStore {
             .map_err(|exc| storage_error("configure", exc))?;
             run_migrations(&mut conn)
         })();
-        if let Err(error) = setup {
-            return Err(error);
-        }
+        setup?;
         restrict_database_permissions(&path);
         Ok(Self {
             path,
@@ -165,8 +166,12 @@ impl SqliteStore {
 }
 
 fn row_to_conversation(row: &Row<'_>) -> Result<Conversation, LarpyError> {
-    let created: String = row.get("created_at").map_err(|e| storage_error("read", e))?;
-    let updated: String = row.get("updated_at").map_err(|e| storage_error("read", e))?;
+    let created: String = row
+        .get("created_at")
+        .map_err(|e| storage_error("read", e))?;
+    let updated: String = row
+        .get("updated_at")
+        .map_err(|e| storage_error("read", e))?;
     Ok(Conversation {
         id: row.get("id").map_err(|e| storage_error("read", e))?,
         title: row.get("title").map_err(|e| storage_error("read", e))?,
@@ -178,9 +183,15 @@ fn row_to_conversation(row: &Row<'_>) -> Result<Conversation, LarpyError> {
 fn row_to_message(row: &Row<'_>) -> Result<StoredMessage, LarpyError> {
     let role_raw: String = row.get("role").map_err(|e| storage_error("read", e))?;
     let role = Role::parse(&role_raw)?;
-    let created_raw: String = row.get("created_at").map_err(|e| storage_error("read", e))?;
-    let source_kind: Option<String> = row.get("source_kind").map_err(|e| storage_error("read", e))?;
-    let source_label: Option<String> = row.get("source_label").map_err(|e| storage_error("read", e))?;
+    let created_raw: String = row
+        .get("created_at")
+        .map_err(|e| storage_error("read", e))?;
+    let source_kind: Option<String> = row
+        .get("source_kind")
+        .map_err(|e| storage_error("read", e))?;
+    let source_label: Option<String> = row
+        .get("source_label")
+        .map_err(|e| storage_error("read", e))?;
     let source_id: Option<i64> = row.get("source_id").map_err(|e| storage_error("read", e))?;
     let source = if source_kind.is_some() || source_label.is_some() {
         Some(MessageSource {
@@ -220,10 +231,7 @@ where
     let mut rows = statement
         .query(params)
         .map_err(|exc| storage_error(action, exc))?;
-    match rows
-        .next()
-        .map_err(|exc| storage_error(action, exc))?
-    {
+    match rows.next().map_err(|exc| storage_error(action, exc))? {
         Some(row) => Ok(Some(map(row)?)),
         None => Ok(None),
     }
@@ -353,8 +361,12 @@ fn parse_warning(value: &Value) -> Option<ExtractionWarning> {
 }
 
 fn row_to_extraction(row: &Row<'_>) -> Result<ExtractionRecord, LarpyError> {
-    let blocks_json: String = row.get("blocks_json").map_err(|e| storage_error("read", e))?;
-    let warnings_json: String = row.get("warnings_json").map_err(|e| storage_error("read", e))?;
+    let blocks_json: String = row
+        .get("blocks_json")
+        .map_err(|e| storage_error("read", e))?;
+    let warnings_json: String = row
+        .get("warnings_json")
+        .map_err(|e| storage_error("read", e))?;
     let blocks = parse_json_list(&blocks_json, "extraction block")?
         .iter()
         .filter_map(parse_block)
@@ -363,7 +375,9 @@ fn row_to_extraction(row: &Row<'_>) -> Result<ExtractionRecord, LarpyError> {
         .iter()
         .filter_map(parse_warning)
         .collect();
-    let source_kind: String = row.get("source_kind").map_err(|e| storage_error("read", e))?;
+    let source_kind: String = row
+        .get("source_kind")
+        .map_err(|e| storage_error("read", e))?;
     if !matches!(
         source_kind.as_str(),
         "screen_region" | "screen_full" | "image_file" | "clipboard"
@@ -384,7 +398,9 @@ fn row_to_extraction(row: &Row<'_>) -> Result<ExtractionRecord, LarpyError> {
         conversation_id: row
             .get("conversation_id")
             .map_err(|e| storage_error("read", e))?,
-        message_id: row.get("message_id").map_err(|e| storage_error("read", e))?,
+        message_id: row
+            .get("message_id")
+            .map_err(|e| storage_error("read", e))?,
         created_at: get_time("created_at")?,
         updated_at: get_time("updated_at")?,
         captured_at: get_time("captured_at")?,
@@ -443,7 +459,11 @@ impl LarpyStore for SqliteStore {
         )
     }
 
-    fn rename_conversation(&self, id: i64, title: &str) -> Result<Option<Conversation>, LarpyError> {
+    fn rename_conversation(
+        &self,
+        id: i64,
+        title: &str,
+    ) -> Result<Option<Conversation>, LarpyError> {
         let conn = self.connection()?;
         let changed = conn
             .execute(

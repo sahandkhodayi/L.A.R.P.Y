@@ -69,9 +69,7 @@ impl AssistantState {
             Self::Thinking => "Working through your request with the configured model.",
             Self::Speaking => "Reading the reply aloud through your local speech engine.",
             Self::Working => "Capturing, reading, or processing locally.",
-            Self::Error => {
-                "The last action did not complete. Details are shown in the workspace."
-            }
+            Self::Error => "The last action did not complete. Details are shown in the workspace.",
             Self::Offline => "L.A.R.P.Y. cannot reach the provider right now.",
         }
     }

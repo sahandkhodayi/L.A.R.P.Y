@@ -131,7 +131,8 @@ impl MockServer {
                     let mut headers = HashMap::new();
                     for line in lines {
                         if let Some((name, value)) = line.split_once(':') {
-                            headers.insert(name.trim().to_ascii_lowercase(), value.trim().to_string());
+                            headers
+                                .insert(name.trim().to_ascii_lowercase(), value.trim().to_string());
                         }
                     }
                     let content_length = headers
@@ -150,7 +151,10 @@ impl MockServer {
                         body.extend_from_slice(&buffer[..read]);
                     }
                     let _ = body_start;
-                    let body_text = String::from_utf8_lossy(&body[..body.len().min(content_length.max(body.len()))]).to_string();
+                    let body_text = String::from_utf8_lossy(
+                        &body[..body.len().min(content_length.max(body.len()))],
+                    )
+                    .to_string();
                     captured.lock().unwrap().push(HttpRequest {
                         method,
                         path,
@@ -173,7 +177,11 @@ impl MockServer {
                 }
                 head.push_str(&format!("{name}: {value}\r\n"));
             }
-            if response.headers.iter().any(|(n, _)| n.eq_ignore_ascii_case("content-type")) {
+            if response
+                .headers
+                .iter()
+                .any(|(n, _)| n.eq_ignore_ascii_case("content-type"))
+            {
                 // Keep provided content type.
                 if let Some((_, value)) = response
                     .headers
@@ -238,5 +246,7 @@ impl Drop for MockServer {
 }
 
 fn find_headers_end(raw: &[u8]) -> Option<usize> {
-    raw.windows(4).position(|window| window == b"\r\n\r\n").map(|pos| pos + 4)
+    raw.windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .map(|pos| pos + 4)
 }

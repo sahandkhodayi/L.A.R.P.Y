@@ -28,7 +28,11 @@ pub fn language_to_whisper_code(language: Option<&str>) -> Option<String> {
     if raw.is_empty() || raw.eq_ignore_ascii_case("auto") {
         return None;
     }
-    let primary = raw.split(['-', '_']).next().unwrap_or("").to_ascii_lowercase();
+    let primary = raw
+        .split(['-', '_'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
     if (2..=3).contains(&primary.len()) && primary.chars().all(|ch| ch.is_ascii_alphabetic()) {
         Some(primary)
     } else {
@@ -49,7 +53,9 @@ fn find_in_path(tool: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {
     for directory in std::env::split_paths(path) {
         for extension in &extensions {
             let candidate = if extension.is_empty()
-                || tool.to_ascii_lowercase().ends_with(&extension.to_ascii_lowercase())
+                || tool
+                    .to_ascii_lowercase()
+                    .ends_with(&extension.to_ascii_lowercase())
             {
                 directory.join(tool)
             } else {
@@ -283,7 +289,11 @@ impl SpeechRecognizer for PythonWhisperRecognizer {
             "audio/ogg" => "ogg",
             "audio/mp4" => "m4a",
             "audio/mpeg" => "mp3",
-            _ => return Err(LarpyError::Voice("Unsupported audio recording format.".into())),
+            _ => {
+                return Err(LarpyError::Voice(
+                    "Unsupported audio recording format.".into(),
+                ))
+            }
         };
         let base = Uuid::new_v4().simple().to_string();
         let audio_path = std::env::temp_dir().join(format!("larpy-stt-{base}.{extension}"));
@@ -422,6 +432,7 @@ struct SynthEngine {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 enum SynthKind {
     WindowsSapi,
     Espeak,
@@ -538,9 +549,8 @@ impl SystemSpeechSynthesizer {
                 let language = options.language.trim();
                 let mut voice_script = String::new();
                 if !voice.is_empty() {
-                    voice_script.push_str(&format!(
-                        "try {{ $s.SelectVoice('{voice}') }} catch {{}}; "
-                    ));
+                    voice_script
+                        .push_str(&format!("try {{ $s.SelectVoice('{voice}') }} catch {{}}; "));
                 } else if language.to_ascii_lowercase().starts_with("fa") {
                     voice_script.push_str(
                         "try { $s.SelectVoiceByHints([System.Speech.Synthesis.VoiceGender]::NotSet, [System.Speech.Synthesis.VoiceAge]::NotSet, 0, [System.Globalization.CultureInfo]::GetCultureInfo('fa-IR')) } catch {}; ",
@@ -645,13 +655,13 @@ impl SpeechSynthesizer for SystemSpeechSynthesizer {
         let _guard = SpeakingGuard(&self.speaking);
         self.stop_requested.store(false, Ordering::SeqCst);
 
-        let text_path = std::env::temp_dir().join(format!(
-            "larpy-tts-{}.txt",
-            Uuid::new_v4().simple()
-        ));
+        let text_path =
+            std::env::temp_dir().join(format!("larpy-tts-{}.txt", Uuid::new_v4().simple()));
         tokio::fs::write(&text_path, trimmed)
             .await
-            .map_err(|error| LarpyError::Voice(format!("Could not prepare speech text: {error}")))?;
+            .map_err(|error| {
+                LarpyError::Voice(format!("Could not prepare speech text: {error}"))
+            })?;
         let mut command = self.build_command(engine, &text_path, options)?;
         let mut command = command
             .stdin(Stdio::null())
@@ -688,7 +698,6 @@ impl SpeechSynthesizer for SystemSpeechSynthesizer {
             }
         };
         let stderr = if let Some(mut pipe) = child.stderr.take() {
-            use tokio::io::AsyncReadExt;
             let mut buffer = Vec::new();
             let _ = tokio::io::AsyncReadExt::read_to_end(&mut pipe, &mut buffer).await;
             String::from_utf8_lossy(&buffer).to_string()
@@ -809,13 +818,14 @@ impl CommandRecorder {
     }
 
     fn output_path() -> PathBuf {
-        std::env::temp_dir().join(format!(
-            "larpy-voice-{}.wav",
-            Uuid::new_v4().simple()
-        ))
+        std::env::temp_dir().join(format!("larpy-voice-{}.wav", Uuid::new_v4().simple()))
     }
 
-    fn build_command(tool: RecorderTool, executable: &Path, output: &Path) -> tokio::process::Command {
+    fn build_command(
+        tool: RecorderTool,
+        executable: &Path,
+        output: &Path,
+    ) -> tokio::process::Command {
         let mut command = tokio::process::Command::new(executable);
         match tool {
             RecorderTool::Parecord => {
@@ -886,8 +896,7 @@ impl AudioRecorder for CommandRecorder {
                 local: true,
                 reason: self.unavailable_reason.clone(),
                 install_hint: Some(
-                    "Install pulseaudio-utils (parecord), alsa-utils (arecord) or ffmpeg."
-                        .into(),
+                    "Install pulseaudio-utils (parecord), alsa-utils (arecord) or ffmpeg.".into(),
                 ),
             },
         }
@@ -896,9 +905,7 @@ impl AudioRecorder for CommandRecorder {
     async fn start(&self) -> Result<(), LarpyError> {
         let mut active = self.active.lock().await;
         if active.is_some() {
-            return Err(LarpyError::Voice(
-                "Microphone is already recording.".into(),
-            ));
+            return Err(LarpyError::Voice("Microphone is already recording.".into()));
         }
         let Some((tool, executable)) = &self.tool else {
             return Err(LarpyError::VoiceUnavailable(
@@ -909,9 +916,9 @@ impl AudioRecorder for CommandRecorder {
         };
         let path = Self::output_path();
         let mut command = Self::build_command(*tool, executable, &path);
-        let mut child = command
-            .spawn()
-            .map_err(|error| LarpyError::Voice(format!("Could not start microphone recorder: {error}")))?;
+        let mut child = command.spawn().map_err(|error| {
+            LarpyError::Voice(format!("Could not start microphone recorder: {error}"))
+        })?;
         // Catch immediate failure (missing device / denied permission).
         tokio::time::sleep(Duration::from_millis(120)).await;
         if let Ok(Some(status)) = child.try_wait() {
@@ -931,7 +938,9 @@ impl AudioRecorder for CommandRecorder {
 
     async fn stop(&self) -> Result<RecordedAudio, LarpyError> {
         let Some(recording) = self.active.lock().await.take() else {
-            return Err(LarpyError::Voice("No microphone recording is active.".into()));
+            return Err(LarpyError::Voice(
+                "No microphone recording is active.".into(),
+            ));
         };
         let ActiveRecording {
             mut child,
@@ -1077,7 +1086,9 @@ mod windows_recorder {
                 }
             }
         };
-        let stream_result: Result<cpal::Stream, cpal::BuildStreamError> = match config.sample_format() {
+        let stream_result: Result<cpal::Stream, cpal::BuildStreamError> = match config
+            .sample_format()
+        {
             cpal::SampleFormat::F32 => {
                 let buffer = Arc::clone(&samples);
                 device.build_input_stream(
@@ -1110,10 +1121,7 @@ mod windows_recorder {
                     &config.into(),
                     move |data: &[u16], _| {
                         if let Ok(mut stored) = buffer.lock() {
-                            stored.extend(
-                                data.iter()
-                                    .map(|s| (f32::from(*s) - 32768.0) / 32768.0),
-                            );
+                            stored.extend(data.iter().map(|s| (f32::from(*s) - 32768.0) / 32768.0));
                         }
                     },
                     err_fn,
@@ -1126,17 +1134,14 @@ mod windows_recorder {
                     &config.into(),
                     move |data: &[i32], _| {
                         if let Ok(mut stored) = buffer.lock() {
-                            stored.extend(
-                                data.iter()
-                                    .map(|s| *s as f32 / 2_147_483_648.0_f32),
-                            );
+                            stored.extend(data.iter().map(|s| *s as f32 / 2_147_483_648.0_f32));
                         }
                     },
                     err_fn,
                     None,
                 )
             }
-            other => Err(cpal::BuildStreamError::StreamConfigNotSupported),
+            _ => Err(cpal::BuildStreamError::StreamConfigNotSupported),
         };
         let stream = match stream_result {
             Ok(stream) => stream,
@@ -1167,7 +1172,10 @@ mod windows_recorder {
             ))));
             return;
         }
-        let data = samples.lock().map(|guard| guard.clone()).unwrap_or_default();
+        let data = samples
+            .lock()
+            .map(|guard| guard.clone())
+            .unwrap_or_default();
         if data.is_empty() {
             let _ = done.send(Err(LarpyError::Voice(
                 "No audio was recorded. Check Windows microphone permissions.".into(),
@@ -1187,7 +1195,9 @@ mod windows_recorder {
         fn status(&self) -> EngineStatus {
             EngineStatus {
                 available: self.available,
-                engine: self.available.then(|| "Windows WASAPI microphone (local)".into()),
+                engine: self
+                    .available
+                    .then(|| "Windows WASAPI microphone (local)".into()),
                 model: None,
                 local: true,
                 reason: self.reason.clone(),
@@ -1201,9 +1211,7 @@ mod windows_recorder {
         async fn start(&self) -> Result<(), LarpyError> {
             let mut active = self.active.lock().await;
             if active.is_some() {
-                return Err(LarpyError::Voice(
-                    "Microphone is already recording.".into(),
-                ));
+                return Err(LarpyError::Voice("Microphone is already recording.".into()));
             }
             if !self.available {
                 return Err(LarpyError::VoiceUnavailable(
@@ -1275,8 +1283,14 @@ mod tests {
 
     #[test]
     fn language_codes_map_for_english_and_persian() {
-        assert_eq!(language_to_whisper_code(Some("en-US")).as_deref(), Some("en"));
-        assert_eq!(language_to_whisper_code(Some("fa-IR")).as_deref(), Some("fa"));
+        assert_eq!(
+            language_to_whisper_code(Some("en-US")).as_deref(),
+            Some("en")
+        );
+        assert_eq!(
+            language_to_whisper_code(Some("fa-IR")).as_deref(),
+            Some("fa")
+        );
         assert_eq!(language_to_whisper_code(Some("fa")).as_deref(), Some("fa"));
         assert_eq!(language_to_whisper_code(Some("auto")), None);
         assert_eq!(language_to_whisper_code(Some("")), None);

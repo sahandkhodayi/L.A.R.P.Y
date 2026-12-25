@@ -8,6 +8,5 @@ pub mod tokenrouter;
 pub use openai_compatible::{OpenAICompatibleProvider, ProviderConfig};
 pub use redact::sanitize_detail;
 pub use tokenrouter::{
-    tokenrouter_provider, TokenRouterProvider, DEFAULT_TOKENROUTER_MODEL,
-    TOKENROUTER_BASE_URL,
+    tokenrouter_provider, TokenRouterProvider, DEFAULT_TOKENROUTER_MODEL, TOKENROUTER_BASE_URL,
 };

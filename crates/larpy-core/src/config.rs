@@ -114,11 +114,16 @@ impl Settings {
 
     /// Environment parsing used by the desktop app so it can open the Settings
     /// workspace and store a key when none is configured yet.
-    pub fn from_env_map_allow_missing_key(env: &HashMap<String, String>) -> Result<Self, LarpyError> {
+    pub fn from_env_map_allow_missing_key(
+        env: &HashMap<String, String>,
+    ) -> Result<Self, LarpyError> {
         Self::from_env_map_inner(env, false)
     }
 
-    fn from_env_map_inner(env: &HashMap<String, String>, require_key: bool) -> Result<Self, LarpyError> {
+    fn from_env_map_inner(
+        env: &HashMap<String, String>,
+        require_key: bool,
+    ) -> Result<Self, LarpyError> {
         let get = |key: &str| env.get(key).map(String::as_str);
         let raw_key = get("LARPY_API_KEY").unwrap_or("");
         let api_key = if require_key {
@@ -134,7 +139,10 @@ impl Settings {
         let provider = validate_provider(get("LARPY_PROVIDER").unwrap_or(DEFAULT_PROVIDER))?;
         let base_url = validate_base_url(get("LARPY_BASE_URL").unwrap_or(DEFAULT_BASE_URL))?;
         let model = validate_model_id(get("LARPY_MODEL").unwrap_or(DEFAULT_MODEL))?;
-        let db_path = match get("LARPY_DB_PATH").map(str::trim).filter(|v| !v.is_empty()) {
+        let db_path = match get("LARPY_DB_PATH")
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+        {
             Some(raw) => expand_tilde(raw),
             None => default_db_path(),
         };
@@ -165,7 +173,11 @@ impl Settings {
     }
 
     /// Direct construction with validation (matches the Python dataclass API).
-    pub fn new(api_key: impl Into<String>, base_url: &str, model: &str) -> Result<Self, LarpyError> {
+    pub fn new(
+        api_key: impl Into<String>,
+        base_url: &str,
+        model: &str,
+    ) -> Result<Self, LarpyError> {
         Ok(Self {
             api_key: SecretString::new(validate_api_key(&api_key.into())?),
             provider: DEFAULT_PROVIDER.to_string(),
@@ -234,7 +246,7 @@ impl Settings {
         self.db_path
             .parent()
             .map(Path::to_path_buf)
-            .unwrap_or_else(|| default_data_dir())
+            .unwrap_or_else(default_data_dir)
     }
 
     pub fn request_timeout(&self) -> f64 {
@@ -350,9 +362,7 @@ fn raw_host_and_port(authority: &str) -> Result<(&str, Option<&str>), LarpyError
 /// loopback forms: `localhost`, IPv4 127.0.0.0/8, and `::1`.
 pub fn validate_base_url(value: &str) -> Result<String, LarpyError> {
     let raw = value.trim();
-    if raw.is_empty()
-        || raw.chars().any(|ch| ch.is_control() || ch.is_whitespace())
-    {
+    if raw.is_empty() || raw.chars().any(|ch| ch.is_control() || ch.is_whitespace()) {
         return Err(LarpyError::Config(
             "LARPY_BASE_URL must be a valid http(s) URL without spaces.".into(),
         ));
@@ -450,7 +460,10 @@ pub fn validate_model_id(value: &str) -> Result<String, LarpyError> {
     if model.is_empty() {
         return Err(LarpyError::Config("LARPY_MODEL must not be empty.".into()));
     }
-    if model.chars().any(|ch| ch.is_control() || ch.is_whitespace()) {
+    if model
+        .chars()
+        .any(|ch| ch.is_control() || ch.is_whitespace())
+    {
         return Err(LarpyError::Config(
             "LARPY_MODEL must not contain whitespace or control characters.".into(),
         ));
@@ -543,10 +556,7 @@ fn validate_vision_config(
 }
 
 /// Load `KEY=VALUE` pairs from a `.env` file without overriding existing values.
-pub fn load_dotenv_into(
-    path: &Path,
-    env: &mut HashMap<String, String>,
-) -> Result<(), LarpyError> {
+pub fn load_dotenv_into(path: &Path, env: &mut HashMap<String, String>) -> Result<(), LarpyError> {
     if !path.exists() {
         return Ok(());
     }
@@ -598,7 +608,8 @@ pub fn load_dotenv_into(
                 value = &value[1..value.len() - 1];
             }
         }
-        env.entry(key.to_string()).or_insert_with(|| value.to_string());
+        env.entry(key.to_string())
+            .or_insert_with(|| value.to_string());
     }
     Ok(())
 }

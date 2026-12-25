@@ -6,12 +6,8 @@ use larpy_core::events::{EngineStatus, TranscriptResult};
 use larpy_core::preferences::AppPreferences;
 use larpy_core::LarpyError;
 
-use crate::engines::{
-    create_platform_recorder, PythonWhisperRecognizer, SystemSpeechSynthesizer,
-};
-use crate::types::{
-    AudioRecorder, SpeechOptions, SpeechRecognizer, SpeechSynthesizer,
-};
+use crate::engines::{create_platform_recorder, PythonWhisperRecognizer, SystemSpeechSynthesizer};
+use crate::types::{AudioRecorder, SpeechOptions, SpeechRecognizer, SpeechSynthesizer};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct VoiceConfig {

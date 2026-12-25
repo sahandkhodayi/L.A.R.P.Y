@@ -16,8 +16,8 @@ pub fn validate_external_url(url: &str) -> Result<Url, LarpyError> {
     {
         return Err(LarpyError::InvalidInput("URL is not valid.".into()));
     }
-    let parsed = Url::parse(candidate)
-        .map_err(|_| LarpyError::InvalidInput("URL is not valid.".into()))?;
+    let parsed =
+        Url::parse(candidate).map_err(|_| LarpyError::InvalidInput("URL is not valid.".into()))?;
     if parsed.scheme() != "http" && parsed.scheme() != "https" {
         return Err(LarpyError::InvalidInput(
             "Only http:// and https:// links can be opened.".into(),

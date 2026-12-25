@@ -462,10 +462,7 @@ impl ChatProvider for OpenAICompatibleProvider {
             .unwrap_or(model);
         Ok(ConnectionTestResult {
             model: resolved_model.to_string(),
-            reply: truncate_chars(
-                &sanitize_detail(content.trim(), self.api_key_value()),
-                160,
-            ),
+            reply: truncate_chars(&sanitize_detail(content.trim(), self.api_key_value()), 160),
             latency_ms,
         })
     }

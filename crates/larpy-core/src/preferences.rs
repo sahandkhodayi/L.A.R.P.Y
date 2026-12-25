@@ -149,7 +149,8 @@ impl AppPreferences {
         } else {
             "midnight".into()
         };
-        let voice_input_engine = if VALID_VOICE_ENGINES.contains(&self.voice_input_engine.as_str()) {
+        let voice_input_engine = if VALID_VOICE_ENGINES.contains(&self.voice_input_engine.as_str())
+        {
             self.voice_input_engine
         } else {
             "auto".into()

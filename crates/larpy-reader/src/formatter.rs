@@ -164,10 +164,7 @@ fn is_list_line(line: &str) -> bool {
     {
         return true;
     }
-    let digits = trimmed
-        .chars()
-        .take_while(|ch| ch.is_ascii_digit())
-        .count();
+    let digits = trimmed.chars().take_while(|ch| ch.is_ascii_digit()).count();
     if digits == 0 {
         return false;
     }
@@ -236,7 +233,11 @@ fn format_normalized_blocks(
                     kind: "low_confidence".into(),
                     message: format!(
                         "Low OCR confidence ({confidence:.2}) — review this {}.",
-                        if block.is_formula() { "formula" } else { "text" }
+                        if block.is_formula() {
+                            "formula"
+                        } else {
+                            "text"
+                        }
                     ),
                     order: Some(block.order),
                     line_number: block.line_number,

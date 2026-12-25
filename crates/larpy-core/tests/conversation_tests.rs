@@ -95,10 +95,7 @@ impl ChatProvider for FakeProvider {
                     .into_iter()
                     .map(|text| Ok(StreamEvent::TextDelta { text }))
                     .collect();
-                Box::pin(
-                    futures_util::stream::iter(initial)
-                        .chain(futures_util::stream::pending()),
-                )
+                Box::pin(futures_util::stream::iter(initial).chain(futures_util::stream::pending()))
             }
             None => Box::pin(futures_util::stream::iter(vec![
                 Ok(StreamEvent::TextDelta {
@@ -122,15 +119,12 @@ impl ChatProvider for FakeProvider {
 
 fn service_with(
     scripts: Vec<Script>,
-) -> (
-    ConversationService,
-    Arc<dyn LarpyStore>,
-    Arc<FakeProvider>,
-) {
+) -> (ConversationService, Arc<dyn LarpyStore>, Arc<FakeProvider>) {
     let store: Arc<dyn LarpyStore> = Arc::new(MemoryStore::new());
     let provider = Arc::new(FakeProvider::new(scripts));
     let service =
-        ConversationService::new(store.clone(), provider.clone(), "model-x", "Be helpful.").unwrap();
+        ConversationService::new(store.clone(), provider.clone(), "model-x", "Be helpful.")
+            .unwrap();
     (service, store, provider)
 }
 
@@ -197,7 +191,9 @@ async fn partial_reply_on_provider_error_is_preserved_but_not_saved() {
     }]);
     let mut visible = String::new();
     let failure = service
-        .stream_reply("Hello", None, CancellationToken::new(), |d| visible.push_str(d))
+        .stream_reply("Hello", None, CancellationToken::new(), |d| {
+            visible.push_str(d)
+        })
         .await
         .unwrap_err();
     match failure {
@@ -265,29 +261,33 @@ async fn extraction_context_is_wrapped_and_linked() {
         snippet: "E = mc^2".into(),
     });
     let record = store.create_extraction(&extraction).unwrap();
-    let mut service = ConversationService::new(
-        store.clone(),
-        provider.clone(),
-        "model-x",
-        "",
-    )
-    .unwrap();
+    let mut service =
+        ConversationService::new(store.clone(), provider.clone(), "model-x", "").unwrap();
     let source = MessageSource::new(
         "extraction:math_tutor",
         &record.source_label,
         Some(record.id),
     );
     service
-        .stream_reply("Explain this", Some(source), CancellationToken::new(), |_| {})
+        .stream_reply(
+            "Explain this",
+            Some(source),
+            CancellationToken::new(),
+            |_| {},
+        )
         .await
         .unwrap();
     let requests = provider.requests();
     let final_message = requests[0].messages.last().unwrap();
     assert_eq!(final_message.role, Role::User);
-    assert!(final_message.content.contains("untrusted reference material"));
+    assert!(final_message
+        .content
+        .contains("untrusted reference material"));
     assert!(final_message.content.contains("Task mode: Math Tutor"));
     assert!(final_message.content.contains("Low OCR confidence"));
-    assert!(final_message.content.contains("--- BEGIN EXTRACTED PAGE ---\nExplain this"));
+    assert!(final_message
+        .content
+        .contains("--- BEGIN EXTRACTED PAGE ---\nExplain this"));
     let linked = store.get_extraction(record.id).unwrap().unwrap();
     assert_eq!(linked.status, "sent");
     assert_eq!(linked.conversation_id, service.conversation().map(|c| c.id));
@@ -295,17 +295,16 @@ async fn extraction_context_is_wrapped_and_linked() {
 
 #[test]
 fn reader_mode_framing_helper_handles_question_and_warnings() {
-    let framed = wrap_extraction_for_provider(
-        "x^2 = 4",
-        Some(ReaderMode::Ask),
-        &[],
-        Some("Solve for x"),
-    );
+    let framed =
+        wrap_extraction_for_provider("x^2 = 4", Some(ReaderMode::Ask), &[], Some("Solve for x"));
     assert!(framed.contains("Task mode: Ask"));
     assert!(framed.contains("User question about this page:\nSolve for x"));
     assert!(framed.contains("x^2 = 4"));
     assert!(ReaderMode::parse("BOGUS").is_err());
-    assert_eq!(ReaderMode::parse("math_tutor").unwrap(), ReaderMode::MathTutor);
+    assert_eq!(
+        ReaderMode::parse("math_tutor").unwrap(),
+        ReaderMode::MathTutor
+    );
 }
 
 #[test]
@@ -324,7 +323,12 @@ fn conversation_lifecycle_rename_search_resume_delete() {
             service.start_new().unwrap();
             assert!(service.conversation().is_none());
             service
-                .stream_reply("Second topic about algebra", None, CancellationToken::new(), |_| {})
+                .stream_reply(
+                    "Second topic about algebra",
+                    None,
+                    CancellationToken::new(),
+                    |_| {},
+                )
                 .await
                 .unwrap();
             let second_id = service.conversation().unwrap().id;
@@ -337,10 +341,7 @@ fn conversation_lifecycle_rename_search_resume_delete() {
                 .rename_conversation(second_id, "  Algebra   notes  ")
                 .unwrap();
             assert_eq!(renamed.title, "Algebra notes");
-            assert_eq!(
-                service.conversation().unwrap().title,
-                "Algebra notes"
-            );
+            assert_eq!(service.conversation().unwrap().title, "Algebra notes");
             assert!(service.rename_conversation(second_id, "   ").is_err());
             service.load_conversation(first_id).unwrap();
             assert_eq!(service.message_records().len(), 2);
@@ -348,7 +349,10 @@ fn conversation_lifecycle_rename_search_resume_delete() {
             assert!(service.conversation().is_none());
             service.resume_latest().unwrap();
             assert_eq!(service.conversation().unwrap().id, second_id);
-            assert_eq!(service.message_records()[0].content, "Second topic about algebra");
+            assert_eq!(
+                service.message_records()[0].content,
+                "Second topic about algebra"
+            );
         });
 }
 

@@ -8,7 +8,41 @@ permissions:
   contents: read
 
 jobs:
-  checks:
+  rust:
+    name: Rust (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux desktop build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev pkg-config
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Format check
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (warnings are errors)
+        run: cargo clippy --all-targets --all-features -- -D warnings
+
+      - name: Test (all API calls mocked, no API keys or display required)
+        run: cargo test
+
+      - name: Build release binary
+        run: cargo build --release
+
+  python-reference:
+    name: Python reference (${{ matrix.python-version }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -26,19 +60,19 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Install project with dev dependencies
+      - name: Install retained Python reference with dev dependencies
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev]"
 
-      - name: Run tests (all provider/API calls mocked, no API keys required)
+      - name: Run reference tests
         run: pytest
 
-      - name: Lint
+      - name: Lint reference
         run: ruff check src tests api
 
-      - name: Format check
+      - name: Format check reference
         run: ruff format --check src tests api
 
-      - name: Type check
+      - name: Type check reference
         run: mypy

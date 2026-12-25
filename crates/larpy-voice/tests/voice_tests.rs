@@ -94,8 +94,7 @@ impl SpeechRecognizer for MockRecognizer {
         _audio: RecordedAudio,
         language: Option<&str>,
     ) -> Result<TranscriptResult, LarpyError> {
-        *self.log.transcribe_language.lock().unwrap() =
-            Some(language.map(str::to_string));
+        *self.log.transcribe_language.lock().unwrap() = Some(language.map(str::to_string));
         Ok(TranscriptResult {
             text: format!("  {}  ", self.text),
             engine: "mock stt".into(),
@@ -284,13 +283,19 @@ fn configuration_maps_from_preferences() {
     assert_eq!(config.rate, 1.5);
     assert_eq!(config.voice, "Voice");
     assert!(!config.auto_send);
-    assert!(VoiceConfig::from_preferences(&AppPreferences::default()).consent == false);
+    assert!(!VoiceConfig::from_preferences(&AppPreferences::default()).consent);
 }
 
 #[test]
 fn language_mapping_covers_english_persian_and_auto() {
-    assert_eq!(language_to_whisper_code(Some("en-US")).as_deref(), Some("en"));
-    assert_eq!(language_to_whisper_code(Some("fa-IR")).as_deref(), Some("fa"));
+    assert_eq!(
+        language_to_whisper_code(Some("en-US")).as_deref(),
+        Some("en")
+    );
+    assert_eq!(
+        language_to_whisper_code(Some("fa-IR")).as_deref(),
+        Some("fa")
+    );
     assert_eq!(language_to_whisper_code(Some("en")).as_deref(), Some("en"));
     assert_eq!(language_to_whisper_code(Some("auto")), None);
 }
@@ -302,12 +307,18 @@ fn optional_and_system_voice_engines_report_unavailability_honestly() {
     let status = recognizer.status();
     assert!(!status.available);
     assert!(status.local);
-    assert!(status.reason.unwrap_or_default().contains("No Python interpreter"));
+    assert!(status
+        .reason
+        .unwrap_or_default()
+        .contains("No Python interpreter"));
 
     let synth = SystemSpeechSynthesizer::with_path(std::ffi::OsString::new());
     let status = synth.status();
     assert!(!status.available);
-    assert!(status.reason.unwrap_or_default().contains("No local text-to-speech"));
+    assert!(status
+        .reason
+        .unwrap_or_default()
+        .contains("No local text-to-speech"));
 
     let recorder = larpy_voice::engines::create_platform_recorder();
     let status = recorder.status();
@@ -333,5 +344,8 @@ async fn whisper_worker_with_missing_python_is_unavailable() {
         )
         .await
         .unwrap_err();
-    assert!(matches!(error, LarpyError::VoiceUnavailable(_)), "{error:?}");
+    assert!(
+        matches!(error, LarpyError::VoiceUnavailable(_)),
+        "{error:?}"
+    );
 }

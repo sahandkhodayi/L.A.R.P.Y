@@ -1,6 +1,6 @@
-# Skill: Python Quality
+# Skill: Python Quality (Retained Reference / OCR Worker)
 
-Use this skill for all Python implementation and refactoring.
+Use this skill only when changing the retained Python reference implementation (`src/larpy/`, `tests/`) or the optional Python/Pix2Text OCR worker. The product target is the native Rust application; do not add new product features in Python.
 
 - Follow existing project style; otherwise use PEP 8 and modern typing.
 - Prefer small functions and explicit dependencies.
@@ -12,4 +12,5 @@ Use this skill for all Python implementation and refactoring.
 - Keep configuration centralized and validate it at startup.
 - Write tests with pytest; isolate external services and filesystem state with fixtures/temp directories.
 - Test edge cases: empty input, malformed input, missing config, permission denial, timeout, cancellation, and persistence failure.
-- Run formatting, linting, and type checking if configured. Do not claim checks passed unless they were actually run.
+- Do not delete Python modules until their Rust replacements are implemented and tested.
+- Run formatting, linting, type checking, and tests if configured. Do not claim checks passed unless they were actually run.

@@ -7,9 +7,7 @@ use futures_util::Stream;
 use tokio_util::sync::CancellationToken;
 
 use crate::error::LarpyError;
-use crate::models::{
-    ChatMessage, ConnectionTestResult, ProviderCapabilities, StreamEvent,
-};
+use crate::models::{ChatMessage, ConnectionTestResult, ProviderCapabilities, StreamEvent};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatRequest {

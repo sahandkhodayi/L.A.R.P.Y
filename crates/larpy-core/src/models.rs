@@ -71,7 +71,11 @@ pub struct MessageSource {
 }
 
 impl MessageSource {
-    pub fn new(kind: impl Into<String>, label: impl Into<String>, extraction_id: Option<i64>) -> Self {
+    pub fn new(
+        kind: impl Into<String>,
+        label: impl Into<String>,
+        extraction_id: Option<i64>,
+    ) -> Self {
         Self {
             kind: kind.into(),
             label: label.into(),
@@ -289,7 +293,11 @@ impl ExtractionRecord {
     }
 
     pub fn preview_line(&self) -> String {
-        let compact = self.markdown.split_whitespace().collect::<Vec<_>>().join(" ");
+        let compact = self
+            .markdown
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
         let mut result: String = compact.chars().take(120).collect();
         if compact.chars().count() > 120 {
             result.push('…');

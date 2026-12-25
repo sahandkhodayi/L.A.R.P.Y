@@ -33,24 +33,33 @@ pub fn screen_capture_info() -> ScreenCaptureInfo {
     #[cfg(not(target_os = "windows"))]
     {
         let path = path_env();
-        let mut methods = Vec::new();
-        for tool in linux_capture_order(&std::env::vars().collect()) {
-            if find_in_path(tool, &path).is_some() {
-                methods.push(tool.to_string());
-            }
-        }
         let env: std::collections::HashMap<String, String> = std::env::vars().collect();
         let is_wsl = env.contains_key("WSL_DISTRO_NAME")
             || env.contains_key("WSL_INTEROP")
             || std::fs::read_to_string("/proc/version")
                 .map(|v| v.to_ascii_lowercase().contains("microsoft"))
                 .unwrap_or(false);
+        let mut methods = Vec::new();
+        if !is_wsl {
+            for tool in linux_capture_order(&env) {
+                if find_in_path(tool, &path).is_some() {
+                    methods.push(tool.to_string());
+                }
+            }
+        }
         let mut notes = capture_notes(is_wsl, &env);
         if methods.is_empty() {
-            notes.push(
-                "Install grim (Wayland), scrot/x11-apps or ImageMagick import (X11) to enable full-screen capture. Image import and local preview always work."
-                    .into(),
-            );
+            if is_wsl {
+                notes.push(
+                    "WSLg screen capture is disabled because WSL cannot reliably capture Windows-host applications. Import an image instead, or run L.A.R.P.Y. natively on Windows to capture the desktop."
+                        .into(),
+                );
+            } else {
+                notes.push(
+                    "Install grim (Wayland), scrot/x11-apps or ImageMagick import (X11) to enable full-screen capture. Image import and local preview always work."
+                        .into(),
+                );
+            }
         }
         ScreenCaptureInfo {
             supported: !methods.is_empty(),
@@ -94,7 +103,11 @@ fn find_in_path(tool: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {
     };
     for directory in std::env::split_paths(path) {
         for extension in &extensions {
-            let candidate = if extension.is_empty() || tool.to_ascii_lowercase().ends_with(&extension.to_ascii_lowercase()) {
+            let candidate = if extension.is_empty()
+                || tool
+                    .to_ascii_lowercase()
+                    .ends_with(&extension.to_ascii_lowercase())
+            {
                 directory.join(tool)
             } else {
                 directory.join(format!("{tool}{extension}"))
@@ -170,12 +183,10 @@ pub fn capture_with_path(output: &Path, path: &std::ffi::OsStr) -> Result<(), La
                     "Screen capture reported success but produced no image.".into(),
                 ))
             }
-            Ok(false) => {
-                return Err(LarpyError::Capture(
-                    "Windows screen capture failed. Check desktop session permissions and try again."
-                        .into(),
-                ))
-            }
+            Ok(false) => return Err(LarpyError::Capture(
+                "Windows screen capture failed. Check desktop session permissions and try again."
+                    .into(),
+            )),
             Err(error) => {
                 return Err(LarpyError::Capture(format!(
                     "Windows screen capture could not run: {error}"
@@ -252,5 +263,7 @@ pub fn capture_with_path(output: &Path, path: &std::ffi::OsStr) -> Result<(), La
 }
 
 fn file_nonempty(path: &Path) -> bool {
-    std::fs::metadata(path).map(|m| m.len() > 0).unwrap_or(false)
+    std::fs::metadata(path)
+        .map(|m| m.len() > 0)
+        .unwrap_or(false)
 }

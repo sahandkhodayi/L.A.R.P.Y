@@ -63,7 +63,9 @@ fn safe_keyring_error(error: &keyring::Error) -> String {
     match error {
         keyring::Error::NoEntry => "no stored credential".into(),
         keyring::Error::PlatformFailure(inner) => format!("platform failure: {inner}"),
-        keyring::Error::NoStorageAccess(inner) => format!("credential storage unavailable: {inner}"),
+        keyring::Error::NoStorageAccess(inner) => {
+            format!("credential storage unavailable: {inner}")
+        }
         keyring::Error::BadEncoding(_) => "stored credential encoding is invalid".into(),
         keyring::Error::TooLong(_, _) => "credential is too long for the OS store".into(),
         keyring::Error::Invalid(_attribute, reason) => {
@@ -109,15 +111,13 @@ impl SecretStore for KeyringSecretStore {
 
     async fn set_api_key(&self, key: &SecretString) -> Result<(), LarpyError> {
         let entry = self.entry()?;
-        entry
-            .set_password(key.expose_secret())
-            .map_err(|error| {
-                LarpyError::Secret(format!(
-                    "Could not store the API key in {}: {}",
-                    self.backend_name(),
-                    safe_keyring_error(&error)
-                ))
-            })
+        entry.set_password(key.expose_secret()).map_err(|error| {
+            LarpyError::Secret(format!(
+                "Could not store the API key in {}: {}",
+                self.backend_name(),
+                safe_keyring_error(&error)
+            ))
+        })
     }
 
     async fn delete_api_key(&self) -> Result<(), LarpyError> {
@@ -174,8 +174,7 @@ impl SecretStore for MemorySecretStore {
         *self
             .key
             .lock()
-            .map_err(|_| LarpyError::Secret("The secret store lock was poisoned.".into()))? =
-            None;
+            .map_err(|_| LarpyError::Secret("The secret store lock was poisoned.".into()))? = None;
         Ok(())
     }
 }

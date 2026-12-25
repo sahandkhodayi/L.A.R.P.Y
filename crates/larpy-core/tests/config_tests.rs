@@ -1,9 +1,8 @@
 use std::collections::HashMap;
 
 use larpy_core::config::{
-    load_dotenv_into, parse_timeout, validate_base_url, SecretString, Settings,
-    DEFAULT_BASE_URL, DEFAULT_HOTKEY, DEFAULT_MODEL, DEFAULT_REQUEST_TIMEOUT,
-    DEFAULT_SYSTEM_PROMPT,
+    load_dotenv_into, parse_timeout, validate_base_url, SecretString, Settings, DEFAULT_BASE_URL,
+    DEFAULT_HOTKEY, DEFAULT_MODEL, DEFAULT_REQUEST_TIMEOUT, DEFAULT_SYSTEM_PROMPT,
 };
 use larpy_core::memory::env_map;
 use larpy_core::preferences::AppPreferences;
@@ -82,11 +81,15 @@ fn optional_vision_configuration_is_validated_but_disabled_by_default() {
     .unwrap();
     assert!(empty.vision_provider().is_none() && empty.vision_model().is_none());
 
-    let error = Settings::from_env_map(&make_env(&[("LARPY_VISION_PROVIDER", "openai_compatible")]))
-        .unwrap_err();
+    let error =
+        Settings::from_env_map(&make_env(&[("LARPY_VISION_PROVIDER", "openai_compatible")]))
+            .unwrap_err();
     assert!(error.to_string().contains("Set both LARPY_VISION_PROVIDER"));
-    let error = Settings::from_env_map(&make_env(&[("LARPY_VISION_MODEL", "provider/vision-model")]))
-        .unwrap_err();
+    let error = Settings::from_env_map(&make_env(&[(
+        "LARPY_VISION_MODEL",
+        "provider/vision-model",
+    )]))
+    .unwrap_err();
     assert!(error.to_string().contains("Set both LARPY_VISION_PROVIDER"));
     let error = Settings::from_env_map(&make_env(&[
         ("LARPY_VISION_PROVIDER", "bogus"),
@@ -115,10 +118,7 @@ fn http_loopback_base_urls_are_allowed() {
         ("http://127.0.0.2/v1", "http://127.0.0.2/v1"),
         ("http://127.1.2.3/v1", "http://127.1.2.3/v1"),
         ("http://[::1]:11434/v1/", "http://[::1]:11434/v1"),
-        (
-            "http://[0:0:0:0:0:0:0:1]/v1",
-            "http://[0:0:0:0:0:0:0:1]/v1",
-        ),
+        ("http://[0:0:0:0:0:0:0:1]/v1", "http://[0:0:0:0:0:0:0:1]/v1"),
     ];
     for (raw, expected) in cases {
         let settings = Settings::from_env_map(&make_env(&[("LARPY_BASE_URL", raw)])).unwrap();
@@ -147,7 +147,10 @@ fn plain_http_remote_and_ipv4_mapped_ipv6_urls_are_rejected() {
     for url in rejected {
         let error = Settings::from_env_map(&make_env(&[("LARPY_BASE_URL", url)])).unwrap_err();
         let message = error.to_string();
-        assert!(message.contains("LARPY_BASE_URL"), "url={url} msg={message}");
+        assert!(
+            message.contains("LARPY_BASE_URL"),
+            "url={url} msg={message}"
+        );
         assert!(message.contains("https://"), "url={url} msg={message}");
     }
 }
@@ -182,12 +185,36 @@ fn invalid_configuration_raises_safe_errors() {
             "https://user:pass@example.test/v1",
             "credentials",
         ),
-        ("LARPY_BASE_URL", "https://example.test/v1?x=1", "LARPY_BASE_URL"),
-        ("LARPY_BASE_URL", "https://example.test/v1#frag", "LARPY_BASE_URL"),
-        ("LARPY_BASE_URL", "https://example.test/v1?", "LARPY_BASE_URL"),
-        ("LARPY_BASE_URL", "https://example.test/v1#", "LARPY_BASE_URL"),
-        ("LARPY_BASE_URL", "https://example.test:0/v1", "LARPY_BASE_URL"),
-        ("LARPY_BASE_URL", "https://example.test:/v1", "LARPY_BASE_URL"),
+        (
+            "LARPY_BASE_URL",
+            "https://example.test/v1?x=1",
+            "LARPY_BASE_URL",
+        ),
+        (
+            "LARPY_BASE_URL",
+            "https://example.test/v1#frag",
+            "LARPY_BASE_URL",
+        ),
+        (
+            "LARPY_BASE_URL",
+            "https://example.test/v1?",
+            "LARPY_BASE_URL",
+        ),
+        (
+            "LARPY_BASE_URL",
+            "https://example.test/v1#",
+            "LARPY_BASE_URL",
+        ),
+        (
+            "LARPY_BASE_URL",
+            "https://example.test:0/v1",
+            "LARPY_BASE_URL",
+        ),
+        (
+            "LARPY_BASE_URL",
+            "https://example.test:/v1",
+            "LARPY_BASE_URL",
+        ),
         (
             "LARPY_BASE_URL",
             "https://example.test:65536/v1",
@@ -200,7 +227,11 @@ fn invalid_configuration_raises_safe_errors() {
             "http://localhost%2f.evil.test/v1",
             "https://",
         ),
-        ("LARPY_BASE_URL", "https://example.test/v 1", "LARPY_BASE_URL"),
+        (
+            "LARPY_BASE_URL",
+            "https://example.test/v 1",
+            "LARPY_BASE_URL",
+        ),
         (
             "LARPY_BASE_URL",
             "https://example.test:abc/v1",

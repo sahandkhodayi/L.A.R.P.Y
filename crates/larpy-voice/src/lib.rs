@@ -13,6 +13,4 @@ pub use engines::{
     SystemSpeechSynthesizer,
 };
 pub use service::{create_default_voice_service, VoiceConfig, VoiceService, VoiceStatus};
-pub use types::{
-    AudioRecorder, RecordedAudio, SpeechOptions, SpeechRecognizer, SpeechSynthesizer,
-};
+pub use types::{AudioRecorder, RecordedAudio, SpeechOptions, SpeechRecognizer, SpeechSynthesizer};

@@ -72,10 +72,17 @@ fn formatter_preserves_text_formulas_order_warnings_and_headings() {
         json!({"type": "mystery", "text": "???", "line_number": 7, "score": 0.2}),
     ];
     let formatted = format_ocr_blocks(&raw, 0.6);
-    assert!(formatted.markdown.contains("# Chapter 1: Motion") || formatted.markdown.contains("Chapter 1: Motion"));
-    assert!(formatted.markdown.contains("The energy is $E = mc^2$ where c is speed of light.")
-        || formatted.markdown.contains("The energy is $E = mc^2$")
-        || formatted.markdown.contains("$E = mc^2$"));
+    assert!(
+        formatted.markdown.contains("# Chapter 1: Motion")
+            || formatted.markdown.contains("Chapter 1: Motion")
+    );
+    assert!(
+        formatted
+            .markdown
+            .contains("The energy is $E = mc^2$ where c is speed of light.")
+            || formatted.markdown.contains("The energy is $E = mc^2$")
+            || formatted.markdown.contains("$E = mc^2$")
+    );
     assert!(formatted.markdown.contains("$$\na^2 + b^2 = c^2\n$$"));
     assert!(formatted.markdown.contains("- first item\n- second item"));
     assert_eq!(formatted.blocks.len(), 8);
@@ -83,10 +90,7 @@ fn formatter_preserves_text_formulas_order_warnings_and_headings() {
         .warnings
         .iter()
         .any(|w| w.kind == "low_confidence" && w.message.contains("formula")));
-    assert!(formatted
-        .warnings
-        .iter()
-        .any(|w| w.kind == "unknown_block"));
+    assert!(formatted.warnings.iter().any(|w| w.kind == "unknown_block"));
     assert_eq!(formatted.uncertain_count, 2);
     assert_eq!(formatted.min_confidence, Some(0.2));
 }
@@ -123,7 +127,13 @@ fn formatter_groups_lines_hyphenation_and_escapes_dollar_text() {
         },
     ];
     let formatted = format_blocks(blocks, 0.6);
-    assert!(formatted.markdown.contains("hyphenated word and \\$5 price"), "{}", formatted.markdown);
+    assert!(
+        formatted
+            .markdown
+            .contains("hyphenated word and \\$5 price"),
+        "{}",
+        formatted.markdown
+    );
     assert!(formatted.markdown.contains("$$\nx = 1\n$$"));
     let normalized = normalize_ocr_blocks(&[json!({"type": "formula", "text": "y=2", "score": 9})]);
     assert_eq!(normalized[0].kind, "unknown");
@@ -141,7 +151,10 @@ fn math_formatter_handles_common_latex_for_native_preview() {
     assert_eq!(latex_to_unicode("\\pi r^2"), "π r²");
     assert_eq!(latex_to_unicode("\\sum_{i=1}^{n} i"), "∑ᵢ₌₁ⁿ i");
     assert_eq!(latex_to_unicode("\\alpha \\le \\beta"), "α ≤ β");
-    assert_eq!(latex_to_unicode("\\text{speed} = \\frac{d}{t}"), "speed = d/t");
+    assert_eq!(
+        latex_to_unicode("\\text{speed} = \\frac{d}{t}"),
+        "speed = d/t"
+    );
     let rendered = render_markdown_with_math("Area is $\\pi r^2$ and \\$5.\n\n$$\\frac{a}{b}$$");
     assert!(rendered.contains("Area is π r² and $5."));
     assert!(rendered.contains("  a/b"));
@@ -176,7 +189,10 @@ fn capture_import_save_and_delete_manage_local_files_safely() {
     assert!(imported.source_label.contains("page.png"));
     assert!(imported.temp_path.is_file());
     assert_eq!(imported.sha256.len(), 64);
-    assert_eq!(captures.temp_path(&imported.capture_id), Some(imported.temp_path.clone()));
+    assert_eq!(
+        captures.temp_path(&imported.capture_id),
+        Some(imported.temp_path.clone())
+    );
     let saved = captures.saved_path_for_temp(&imported.temp_path).unwrap();
     assert!(saved.is_file());
     captures.discard(&imported.capture_id);
@@ -228,15 +244,21 @@ async fn reader_service_import_ocr_edit_save_delete_roundtrip() {
     assert_eq!(updated.warnings.len(), 1);
     assert_eq!(updated.blocks.len(), 2);
 
-    let edited = service.update_markdown(record.id, "Edited notes $x^2$").unwrap();
+    let edited = service
+        .update_markdown(record.id, "Edited notes $x^2$")
+        .unwrap();
     assert_eq!(edited.markdown, "Edited notes $x^2$");
-    let saved = service.save_page(record.id, Some("Final notes $x^2$")).unwrap();
+    let saved = service
+        .save_page(record.id, Some("Final notes $x^2$"))
+        .unwrap();
     assert_eq!(saved.markdown, "Final notes $x^2$");
-    assert!(saved.image_path.as_deref().map(|p| PathBuf::from(p).is_file()).unwrap_or(false));
+    assert!(saved
+        .image_path
+        .as_deref()
+        .map(|p| PathBuf::from(p).is_file())
+        .unwrap_or(false));
     assert!(service.preview_for_record(&saved).unwrap().is_some());
-    assert!(service
-        .capture_screen()
-        .is_err());
+    assert!(service.capture_screen().is_err());
 
     let (content, source) = service
         .build_turn(record.id, ReaderMode::MathTutor, None)
@@ -244,7 +266,9 @@ async fn reader_service_import_ocr_edit_save_delete_roundtrip() {
     assert_eq!(content, "Final notes $x^2$");
     assert_eq!(source.kind, "extraction:math_tutor");
     assert_eq!(source.extraction_id, Some(record.id));
-    assert!(service.build_turn(record.id, ReaderMode::Ask, None).is_err());
+    assert!(service
+        .build_turn(record.id, ReaderMode::Ask, None)
+        .is_err());
     let (ask_content, _) = service
         .build_turn(record.id, ReaderMode::Ask, Some("Solve for x"))
         .unwrap();
@@ -280,7 +304,9 @@ async fn reader_ocr_failure_marks_page_failed_and_reports_reason() {
     let stored = service.require_extraction(record.id).unwrap();
     assert_eq!(stored.status, ExtractionStatus::Failed.as_str());
     assert!(!service.capabilities().ocr.available);
-    assert!(service.build_turn(record.id, ReaderMode::Explain, None).is_err());
+    assert!(service
+        .build_turn(record.id, ReaderMode::Explain, None)
+        .is_err());
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -300,13 +326,15 @@ fn ocr_outcome_rejects_empty_recognition() {
 
 #[test]
 fn python_ocr_worker_reports_unavailable_honestly_without_python() {
-    let worker =
-        PythonPix2TextWorker::new().with_python("/definitely/not/a/python/interpreter");
+    let worker = PythonPix2TextWorker::new().with_python("/definitely/not/a/python/interpreter");
     let availability = worker.availability();
     assert!(!availability.available);
     assert_eq!(availability.engine, "pix2text");
     let reason = availability.reason.unwrap_or_default();
-    assert!(reason.contains("No usable Python interpreter") || reason.contains("not found"), "{reason}");
+    assert!(
+        reason.contains("No usable Python interpreter") || reason.contains("not found"),
+        "{reason}"
+    );
     let hint = availability.install_hint.unwrap_or_default();
     assert!(hint.contains("pix2text") || hint.contains("ocr"));
 }

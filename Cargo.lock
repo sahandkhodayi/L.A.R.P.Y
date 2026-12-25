@@ -2130,6 +2130,7 @@ name = "larpy-app"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "futures-util",
  "larpy-core",
  "larpy-platform",
  "larpy-provider",
@@ -2139,6 +2140,7 @@ dependencies = [
  "larpy-voice",
  "serde_json",
  "tokio",
+ "tokio-util",
  "tracing",
  "tracing-subscriber",
 ]

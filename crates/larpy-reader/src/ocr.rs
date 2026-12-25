@@ -30,7 +30,11 @@ pub struct OcrAvailability {
 }
 
 impl OcrAvailability {
-    pub fn unavailable(engine: &str, reason: impl Into<String>, install_hint: Option<String>) -> Self {
+    pub fn unavailable(
+        engine: &str,
+        reason: impl Into<String>,
+        install_hint: Option<String>,
+    ) -> Self {
         Self {
             available: false,
             engine: engine.to_string(),
@@ -239,7 +243,11 @@ impl PythonPix2TextWorker {
             return Err("availability check failed".into());
         }
         let text = String::from_utf8_lossy(&output.stdout);
-        let Some(line) = text.lines().rev().find(|line| line.trim_start().starts_with('{')) else {
+        let Some(line) = text
+            .lines()
+            .rev()
+            .find(|line| line.trim_start().starts_with('{'))
+        else {
             return Err("availability check returned no JSON".into());
         };
         let payload: Value = serde_json::from_str(line.trim())
@@ -305,10 +313,8 @@ impl OcrEngine for PythonPix2TextWorker {
                 "The image for OCR is no longer available. Capture or import it again.".into(),
             ));
         }
-        let output_path = std::env::temp_dir().join(format!(
-            "larpy-ocr-{}.json",
-            Uuid::new_v4().simple()
-        ));
+        let output_path =
+            std::env::temp_dir().join(format!("larpy-ocr-{}.json", Uuid::new_v4().simple()));
         let candidates = self.python_candidates();
         let mut last_spawn_error = None;
         for python in candidates {
@@ -329,8 +335,7 @@ impl OcrEngine for PythonPix2TextWorker {
                     continue;
                 }
             };
-            let output = match tokio::time::timeout(self.timeout, child.wait_with_output()).await
-            {
+            let output = match tokio::time::timeout(self.timeout, child.wait_with_output()).await {
                 Err(_) => {
                     let _ = tokio::fs::remove_file(&output_path).await;
                     return Err(LarpyError::Ocr(format!(

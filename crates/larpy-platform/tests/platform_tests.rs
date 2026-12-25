@@ -4,9 +4,7 @@ use larpy_core::config::SecretString;
 use larpy_core::secrets::SecretStore;
 use larpy_platform::info::{detect_display_server, detect_is_wsl, detect_with};
 use larpy_platform::screen::capture_with_path;
-use larpy_platform::secrets::{
-    resolve_startup_api_key, KeyringSecretStore, MemorySecretStore,
-};
+use larpy_platform::secrets::{resolve_startup_api_key, KeyringSecretStore, MemorySecretStore};
 use larpy_platform::{open_external_url, validate_external_url};
 
 fn env(pairs: &[(&str, &str)]) -> HashMap<String, String> {
@@ -19,7 +17,10 @@ fn env(pairs: &[(&str, &str)]) -> HashMap<String, String> {
 #[test]
 fn wsl_and_display_detection_match_expected_environments() {
     assert!(detect_is_wsl(&env(&[("WSL_DISTRO_NAME", "Ubuntu")]), None));
-    assert!(detect_is_wsl(&HashMap::new(), Some("Linux ... microsoft-standard-WSL2")));
+    assert!(detect_is_wsl(
+        &HashMap::new(),
+        Some("Linux ... microsoft-standard-WSL2")
+    ));
     assert!(!detect_is_wsl(&HashMap::new(), Some("Linux generic")));
     assert!(!detect_is_wsl(&HashMap::new(), None));
 
@@ -79,7 +80,10 @@ fn screen_capture_without_tools_fails_clearly() {
     let output = temp.join("screen.png");
     let error = capture_with_path(&output, std::ffi::OsStr::new("")).unwrap_err();
     let message = error.to_string();
-    assert!(message.contains("WSLg") || message.contains("No supported screen capture tool"), "{message}");
+    assert!(
+        message.contains("WSLg") || message.contains("No supported screen capture tool"),
+        "{message}"
+    );
     assert!(!output.exists());
     std::fs::remove_dir_all(temp).unwrap();
 }
@@ -96,12 +100,15 @@ async fn memory_and_env_secret_stores_roundtrip_without_leaking() {
     store.delete_api_key().await.unwrap();
     assert!(store.get_api_key().await.unwrap().is_none());
 
-    let env_store = larpy_core::secrets::EnvSecretStore::from_map(&env(&[(
-        "LARPY_API_KEY",
-        "env-secret",
-    )]));
+    let env_store =
+        larpy_core::secrets::EnvSecretStore::from_map(&env(&[("LARPY_API_KEY", "env-secret")]));
     assert_eq!(
-        env_store.get_api_key().await.unwrap().unwrap().expose_secret(),
+        env_store
+            .get_api_key()
+            .await
+            .unwrap()
+            .unwrap()
+            .expose_secret(),
         "env-secret"
     );
     assert!(env_store.set_api_key(&key).await.is_err());

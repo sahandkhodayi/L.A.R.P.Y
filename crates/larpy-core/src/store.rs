@@ -21,7 +21,8 @@ pub trait LarpyStore: Send + Sync {
     // Conversations
     fn create_conversation(&self, title: &str) -> Result<Conversation, LarpyError>;
     fn get_conversation(&self, id: i64) -> Result<Option<Conversation>, LarpyError>;
-    fn rename_conversation(&self, id: i64, title: &str) -> Result<Option<Conversation>, LarpyError>;
+    fn rename_conversation(&self, id: i64, title: &str)
+        -> Result<Option<Conversation>, LarpyError>;
     fn get_latest_conversation(&self) -> Result<Option<Conversation>, LarpyError>;
     fn list_conversations(&self, limit: usize) -> Result<Vec<ConversationSummary>, LarpyError>;
     fn search_conversations(

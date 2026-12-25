@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=L.A.R.P.Y.
+GenericName=Personal AI Companion
+Comment=Native Rust desktop AI companion with local Reader and push-to-talk voice
+Exec=larpy
+Icon=larpy
+Terminal=false
+Categories=Utility;Office;Education;
+StartupWMClass=larpy

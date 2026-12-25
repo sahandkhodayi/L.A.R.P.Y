@@ -66,7 +66,8 @@ async fn streaming_request_shape_chunked_sse_and_done() {
     );
     let server = MockServer::start(response).await;
     let provider = make_provider(&server, 5000);
-    let (text, finish, error) = collect_stream(&provider, request(), CancellationToken::new()).await;
+    let (text, finish, error) =
+        collect_stream(&provider, request(), CancellationToken::new()).await;
     assert!(error.is_none(), "unexpected error {error:?}");
     assert_eq!(text, vec!["Hel", "lo "]);
     assert_eq!(finish.as_deref(), Some("stop"));
@@ -92,10 +93,12 @@ async fn streaming_request_shape_chunked_sse_and_done() {
 
 #[tokio::test]
 async fn multiline_sse_data_is_joined_before_json_parse() {
-    let body = "data: {\"choices\":[{\"delta\":\ndata: {\"content\":\"split\"}}]}\n\ndata: [DONE]\n\n";
+    let body =
+        "data: {\"choices\":[{\"delta\":\ndata: {\"content\":\"split\"}}]}\n\ndata: [DONE]\n\n";
     let server = MockServer::start(MockResponse::sse(body)).await;
     let provider = make_provider(&server, 2000);
-    let (text, finish, error) = collect_stream(&provider, request(), CancellationToken::new()).await;
+    let (text, finish, error) =
+        collect_stream(&provider, request(), CancellationToken::new()).await;
     assert!(error.is_none(), "{error:?}");
     assert_eq!(text, vec!["split"]);
     assert!(finish.is_none());
@@ -138,10 +141,12 @@ async fn pre_cancelled_token_cancels_immediately() {
 
 #[tokio::test]
 async fn timeout_while_waiting_for_headers_maps_to_connection_error() {
-    let response = MockResponse::sse("data: [DONE]\n\n").delay_before_headers(Duration::from_secs(2));
+    let response =
+        MockResponse::sse("data: [DONE]\n\n").delay_before_headers(Duration::from_secs(2));
     let server = MockServer::start(response).await;
     let provider = make_provider(&server, 150);
-    let (_text, _finish, error) = collect_stream(&provider, request(), CancellationToken::new()).await;
+    let (_text, _finish, error) =
+        collect_stream(&provider, request(), CancellationToken::new()).await;
     match error {
         Some(LarpyError::ProviderConnection(message)) => {
             assert!(message.contains("Timed out"));
@@ -157,7 +162,8 @@ async fn auth_errors_redact_api_key_and_bearer_tokens() {
     });
     let server = MockServer::start(MockResponse::json(401, body)).await;
     let provider = make_provider(&server, 2000);
-    let (_text, _finish, error) = collect_stream(&provider, request(), CancellationToken::new()).await;
+    let (_text, _finish, error) =
+        collect_stream(&provider, request(), CancellationToken::new()).await;
     match error {
         Some(LarpyError::ProviderAuth(message)) => {
             assert!(message.contains("Authentication failed (HTTP 401)"));
@@ -174,10 +180,8 @@ async fn auth_errors_redact_api_key_and_bearer_tokens() {
 #[tokio::test]
 async fn rate_limit_retry_after_seconds_and_http_date() {
     let body = serde_json::json!({"error": {"message": "slow down"}});
-    let server = MockServer::start(
-        MockResponse::json(429, body.clone()).header("Retry-After", "7.5"),
-    )
-    .await;
+    let server =
+        MockServer::start(MockResponse::json(429, body.clone()).header("Retry-After", "7.5")).await;
     let provider = make_provider(&server, 2000);
     let error = collect_stream(&provider, request(), CancellationToken::new())
         .await
@@ -197,10 +201,8 @@ async fn rate_limit_retry_after_seconds_and_http_date() {
 
     let future = SystemTime::now() + Duration::from_secs(30);
     let http_date = httpdate::fmt_http_date(future);
-    let server = MockServer::start(
-        MockResponse::json(429, body).header("Retry-After", http_date),
-    )
-    .await;
+    let server =
+        MockServer::start(MockResponse::json(429, body).header("Retry-After", http_date)).await;
     let provider = make_provider(&server, 2000);
     let error = collect_stream(&provider, request(), CancellationToken::new())
         .await
@@ -217,7 +219,9 @@ async fn rate_limit_retry_after_seconds_and_http_date() {
 
 #[tokio::test]
 async fn redirects_are_not_followed_and_http_errors_carry_safe_details() {
-    let server = MockServer::start(MockResponse::text(302, "").header("Location", "https://evil.test")).await;
+    let server =
+        MockServer::start(MockResponse::text(302, "").header("Location", "https://evil.test"))
+            .await;
     let provider = make_provider(&server, 2000);
     let error = collect_stream(&provider, request(), CancellationToken::new())
         .await
@@ -268,7 +272,9 @@ async fn malformed_empty_incomplete_and_error_streams_are_distinguished() {
         .await
         .2
         .unwrap();
-    assert!(error.to_string().contains("empty or non-streaming response"));
+    assert!(error
+        .to_string()
+        .contains("empty or non-streaming response"));
 
     // Text delta then EOF without finish_reason or [DONE].
     let server = MockServer::start(MockResponse::sse(
@@ -276,10 +282,13 @@ async fn malformed_empty_incomplete_and_error_streams_are_distinguished() {
     ))
     .await;
     let provider = make_provider(&server, 2000);
-    let (text, _finish, error) = collect_stream(&provider, request(), CancellationToken::new()).await;
+    let (text, _finish, error) =
+        collect_stream(&provider, request(), CancellationToken::new()).await;
     assert_eq!(text, vec!["partial"]);
     let error = error.unwrap();
-    assert!(error.to_string().contains("ended before the response was complete"));
+    assert!(error
+        .to_string()
+        .contains("ended before the response was complete"));
 
     // Non-SSE JSON error body.
     let server = MockServer::start(MockResponse::text(
@@ -292,7 +301,9 @@ async fn malformed_empty_incomplete_and_error_streams_are_distinguished() {
         .await
         .2
         .unwrap();
-    assert!(error.to_string().contains("error instead of an event stream"));
+    assert!(error
+        .to_string()
+        .contains("error instead of an event stream"));
     assert!(error.to_string().contains("model overloaded"));
 
     // Error object inside an SSE chunk after a delta.
@@ -301,7 +312,8 @@ async fn malformed_empty_incomplete_and_error_streams_are_distinguished() {
     ))
     .await;
     let provider = make_provider(&server, 2000);
-    let (text, _finish, error) = collect_stream(&provider, request(), CancellationToken::new()).await;
+    let (text, _finish, error) =
+        collect_stream(&provider, request(), CancellationToken::new()).await;
     assert_eq!(text, vec!["part"]);
     let error = error.unwrap();
     assert!(error.to_string().contains("stream failed"));
@@ -377,8 +389,8 @@ async fn connection_test_handles_errors_and_invalid_responses() {
     let error = provider.test_connection("m").await.unwrap_err();
     assert!(matches!(error, LarpyError::ProviderAuth(_)));
 
-    let response = MockResponse::json(200, serde_json::json!({}))
-        .delay_before_headers(Duration::from_secs(2));
+    let response =
+        MockResponse::json(200, serde_json::json!({})).delay_before_headers(Duration::from_secs(2));
     let server = MockServer::start(response).await;
     let provider = make_provider(&server, 120);
     let error = provider.test_connection("m").await.unwrap_err();
@@ -413,7 +425,8 @@ async fn model_discovery_deduplicates_and_validates_payloads() {
         .to_string()
         .contains("no model ids"));
 
-    let server = MockServer::start(MockResponse::json(200, serde_json::json!({"models": []}))).await;
+    let server =
+        MockServer::start(MockResponse::json(200, serde_json::json!({"models": []}))).await;
     let provider = make_provider(&server, 2000);
     assert!(provider
         .list_models()
@@ -431,11 +444,10 @@ async fn model_discovery_deduplicates_and_validates_payloads() {
         .to_string()
         .contains("invalid model list"));
 
-    let server = MockServer::start(MockResponse::json(
-        429,
-        serde_json::json!({"error": {"message": "later"}}),
+    let server = MockServer::start(
+        MockResponse::json(429, serde_json::json!({"error": {"message": "later"}}))
+            .header("Retry-After", "3"),
     )
-    .header("Retry-After", "3"))
     .await;
     let provider = make_provider(&server, 2000);
     let error = provider.list_models().await.unwrap_err();
@@ -474,11 +486,9 @@ fn provider_construction_validates_configuration_and_redacts_debug() {
     assert!(!provider.capabilities().supports_vision);
     assert!(!provider.capabilities().supports_reasoning);
     assert!(!format!("{provider:?}").contains(TEST_KEY));
-    let router = larpy_provider::tokenrouter_provider(
-        SecretString::new(TEST_KEY),
-        Duration::from_secs(10),
-    )
-    .unwrap();
+    let router =
+        larpy_provider::tokenrouter_provider(SecretString::new(TEST_KEY), Duration::from_secs(10))
+            .unwrap();
     assert_eq!(router.base_url(), "https://api.tokenrouter.com/v1");
     assert_eq!(
         larpy_provider::DEFAULT_TOKENROUTER_MODEL,

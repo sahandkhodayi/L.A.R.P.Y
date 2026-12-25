@@ -61,7 +61,11 @@ impl LarpyStore for MemoryStore {
         Ok(state.conversations.iter().find(|c| c.id == id).cloned())
     }
 
-    fn rename_conversation(&self, id: i64, title: &str) -> Result<Option<Conversation>, LarpyError> {
+    fn rename_conversation(
+        &self,
+        id: i64,
+        title: &str,
+    ) -> Result<Option<Conversation>, LarpyError> {
         let mut state = self.lock()?;
         let Some(conversation) = state.conversations.iter_mut().find(|c| c.id == id) else {
             return Ok(None);
@@ -82,7 +86,7 @@ impl LarpyStore for MemoryStore {
     fn list_conversations(&self, limit: usize) -> Result<Vec<ConversationSummary>, LarpyError> {
         let state = self.lock()?;
         let mut conversations = state.conversations.clone();
-        conversations.sort_by(|a, b| (b.updated_at, b.id).cmp(&(a.updated_at, a.id)));
+        conversations.sort_by_key(|a| std::cmp::Reverse((a.updated_at, a.id)));
         Ok(conversations
             .into_iter()
             .take(limit.max(1))
@@ -111,7 +115,7 @@ impl LarpyStore for MemoryStore {
         }
         let state = self.lock()?;
         let mut conversations = state.conversations.clone();
-        conversations.sort_by(|a, b| (b.updated_at, b.id).cmp(&(a.updated_at, a.id)));
+        conversations.sort_by_key(|a| std::cmp::Reverse((a.updated_at, a.id)));
         Ok(conversations
             .into_iter()
             .filter(|conversation| {
@@ -184,7 +188,9 @@ impl LarpyStore for MemoryStore {
         let mut state = self.lock()?;
         let before = state.conversations.len();
         state.conversations.retain(|c| c.id != conversation_id);
-        state.messages.retain(|m| m.conversation_id != conversation_id);
+        state
+            .messages
+            .retain(|m| m.conversation_id != conversation_id);
         for extraction in &mut state.extractions {
             if extraction.conversation_id == Some(conversation_id) {
                 extraction.conversation_id = None;
@@ -252,7 +258,7 @@ impl LarpyStore for MemoryStore {
     fn list_extractions(&self, limit: usize) -> Result<Vec<ExtractionRecord>, LarpyError> {
         let state = self.lock()?;
         let mut extractions = state.extractions.clone();
-        extractions.sort_by(|a, b| (b.updated_at, b.id).cmp(&(a.updated_at, a.id)));
+        extractions.sort_by_key(|a| std::cmp::Reverse((a.updated_at, a.id)));
         extractions.truncate(limit.clamp(1, 200));
         Ok(extractions)
     }
