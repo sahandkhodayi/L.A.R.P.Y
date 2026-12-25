@@ -215,8 +215,8 @@ $script:confirmed = $false
 $script:cancelled = $false
 $script:handleRadius = 9
 $form = New-Object System.Windows.Forms.Form
-$form.FormBorderStyle = [System.System.Windows.Forms.FormBorderStyle]::None
-$form.StartPosition = [System.System.Windows.Forms.FormStartPosition]::Manual
+$form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
+$form.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual
 $form.Bounds = $screen
 $form.TopMost = $true
 $form.ShowInTaskbar = $false
@@ -231,11 +231,11 @@ $form.Add_Paint({
     $graphics = $eventArgs.Graphics
     $graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
     $hint = 'DRAG TO SELECT  ·  INSIDE TO MOVE  ·  EDGES TO RESIZE  ·  ENTER TO CAPTURE  ·  ESC TO CANCEL'
-    $font = [System.Drawing.Font]::new('Segoe UI', 10, [System.System.Drawing.FontStyle]::Bold)
+    $font = [System.Drawing.Font]::new('Segoe UI', 10, [System.Drawing.FontStyle]::Bold)
     $hintBrush = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::White)
     $hintBack = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(205, 20, 17, 28))
     $hintSize = $graphics.MeasureString($hint, $font)
-    $hintRect = [System.System.Drawing.RectangleF]::new(
+    $hintRect = [System.Drawing.RectangleF]::new(
         [Math]::Max(12, ($sender.ClientSize.Width - $hintSize.Width) / 2 - 14),
         16,
         $hintSize.Width + 28,
