@@ -25,7 +25,7 @@ Use **PySide6 Essentials (Qt Widgets)** for the primary desktop UI and reuse the
 
 ## Reader/API constraints
 
-The default TokenRouter model route is treated as text-only. Images are captured/imported and previewed locally. Pix2Text is optional CPU OCR; reviewed extracted text/LaTeX is sent only after the user explicitly chooses a Reader action. The base Windows portable artifact does not currently bundle Pix2Text/PyTorch due to the size of that ML dependency stack.
+The default TokenRouter model route is treated as text-only. Images are captured/imported and previewed locally. Pix2Text is optional CPU OCR; reviewed extracted text/LaTeX is sent only after the user explicitly chooses a Reader action. The base Windows portable artifact does not currently bundle Pix2Text/PyTorch due to the size of that ML dependency stack. For local OCR development, `scripts/install-ocr-cpu.sh` must install PyTorch from the official CPU-only wheel index before Pix2Text is installed; installing the OCR extra first can pull CUDA/NVIDIA wheels from PyPI.
 
 The default provider route remains `https://api.tokenrouter.com/v1` with model `deepseek/deepseek-v4.1-flash-1214-free`. The real API connection must be tested through Settings with the user's key; automated tests mock provider HTTP calls.
 
