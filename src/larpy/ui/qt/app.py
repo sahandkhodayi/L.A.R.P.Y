@@ -346,6 +346,7 @@ class CompanionWindow(QMainWindow):
         self.signals = UiSignals()
         self.runtime.set_emit(self.signals.backend_event.emit)
         self.signals.backend_event.connect(self._on_backend_event)
+        self.signals.worker_finished.connect(self._task_finished)
         self.pool = QThreadPool.globalInstance()
         self._workers: dict[int, FunctionWorker] = {}
         self._drag_offset: QPoint | None = None
@@ -784,7 +785,6 @@ class CompanionWindow(QMainWindow):
         worker.signals.finished.connect(
             lambda _name, key=worker_key: self.signals.worker_finished.emit(key)
         )
-        self.signals.worker_finished.connect(self._task_finished)
         self._workers[worker_key] = worker
         self.pool.start(worker)
 
