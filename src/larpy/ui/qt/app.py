@@ -816,6 +816,8 @@ class CompanionWindow(QMainWindow):
             if records:
                 self.recent_hint.setText(f"{len(records)} SAVED PAGES")
         elif name in ("import", "capture", "ocr", "save_reader"):
+            if name == "capture":
+                self._restore_after_capture()
             if result.get("cancelled"):
                 self._set_reader_status("Capture cancelled")
                 return
@@ -866,6 +868,8 @@ class CompanionWindow(QMainWindow):
             self.ocr_button.setEnabled(True)
             self._set_reader_status(message)
         elif name in ("import", "capture"):
+            if name == "capture":
+                self._restore_after_capture()
             self._set_reader_status(message)
         elif name == "bootstrap":
             QMessageBox.critical(self, "L.A.R.P.Y. could not start", message)
@@ -1025,8 +1029,19 @@ class CompanionWindow(QMainWindow):
             self._run_task("import", lambda: self.runtime.import_image_path(path))
 
     def _capture_screen(self) -> None:
-        self._set_reader_status("Starting screen selection…")
-        self._run_task("capture", lambda: self.runtime.capture_page(prefer_region=True))
+        self._set_reader_status("Preparing a clean screen capture…")
+        self.hide()
+        QTimer.singleShot(
+            240,
+            lambda: self._run_task(
+                "capture", lambda: self.runtime.capture_page(prefer_region=True)
+            ),
+        )
+
+    def _restore_after_capture(self) -> None:
+        self.show()
+        self.raise_()
+        self.activateWindow()
 
     def _set_reader_content(self, extraction: dict[str, Any]) -> None:
         identifier = extraction.get("id")
