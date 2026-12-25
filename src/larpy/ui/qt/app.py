@@ -205,7 +205,7 @@ public static class LarpyClipboardSequence {
 '@
 $before = [LarpyClipboardSequence]::GetClipboardSequenceNumber()
 Start-Process 'ms-screenclip:'
-$deadline = [DateTime]::UtcNow.AddSeconds(75)
+$deadline = [DateTime]::UtcNow.AddSeconds(30)
 while ([DateTime]::UtcNow -lt $deadline) {
     Start-Sleep -Milliseconds 250
     $current = [LarpyClipboardSequence]::GetClipboardSequenceNumber()
@@ -233,7 +233,7 @@ exit 124
             [executable, "-NoLogo", "-NoProfile", "-NonInteractive", "-STA", "-Command", script],
             capture_output=True,
             text=True,
-            timeout=85,
+            timeout=40,
             check=False,
         )
     except subprocess.TimeoutExpired as exc:
@@ -836,6 +836,7 @@ class CompanionWindow(QMainWindow):
                 self.chat_page_add_snapshot_attachment(self._current_image_data)
             if name in ("windows_snip_import", "capture"):
                 self._set_page("chat")
+                self._set_status("SNAPSHOT READY")
                 identifier = self._current_extraction_id
                 ocr_available = bool(
                     self._state.get("reader", {}).get("ocr", {}).get("available")
@@ -929,10 +930,13 @@ class CompanionWindow(QMainWindow):
             self.chat_page_add_bubble(
                 "assistant", f"Screenshot captured, but local reading failed: {message}"
             )
-        elif name in ("import", "capture", "windows_snip_import"):
-            if name == "capture" or (
-                name == "windows_snip_import" and self._capture_geometry is not None
-            ):
+        elif name == "windows_snip_import":
+            if self._capture_geometry is not None:
+                self._restore_after_capture()
+            self._set_status("SNAPSHOT FAILED")
+            self.chat_page_add_bubble("assistant", f"Screenshot import failed: {message}")
+        elif name in ("import", "capture"):
+            if name == "capture":
                 self._restore_after_capture()
             self._set_reader_status(message)
         elif name == "wsl_snip_capture":
