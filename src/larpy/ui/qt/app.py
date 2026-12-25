@@ -1528,7 +1528,13 @@ class CompanionWindow(QMainWindow):
             "Reading the screenshot locally. This can take longer the first time; "
             "chat stays available, and you can cancel the read."
         )
-        self._run_task("ocr", lambda: self.runtime.run_ocr(extraction_id))
+
+        def run_ocr() -> dict[str, Any]:
+            if self._closing or self._ocr_cancel_requested:
+                raise RuntimeError("Local OCR was cancelled.")
+            return self.runtime.run_ocr(extraction_id)
+
+        self._run_task("ocr", run_ocr)
 
     def _cancel_ocr(self) -> None:
         if not self._ocr_in_progress:
