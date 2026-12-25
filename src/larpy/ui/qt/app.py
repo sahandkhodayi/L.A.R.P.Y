@@ -562,6 +562,7 @@ class CompanionWindow(QMainWindow):
         self._allow_close = False
         self._close_finalizing = False
         self._capture_geometry: Any | None = None
+        self._capture_restore_pending = False
 
         self.setWindowTitle("L.A.R.P.Y.")
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
@@ -1513,6 +1514,7 @@ class CompanionWindow(QMainWindow):
 
     def _restore_after_capture(self) -> None:
         self._drag_offset = None
+        self._capture_restore_pending = False
         self.snapshot_button.setEnabled(True)
         self.capture_button.setEnabled(True)
         saved_geometry = self._capture_geometry
@@ -1520,19 +1522,22 @@ class CompanionWindow(QMainWindow):
         self.showNormal()
         if saved_geometry is not None:
             self.setGeometry(saved_geometry)
-
-            def restore_geometry(geometry=saved_geometry) -> None:
-                if self.isVisible() and not self.isMinimized():
-                    self.setGeometry(geometry)
-
-            # WSLg may remap a hidden XWayland window asynchronously. Reapply the
-            # original geometry after the window is mapped, without keeping any
-            # pointer/drag state from before the screenshot.
-            for delay in (0, 120, 350, 700):
-                QTimer.singleShot(delay, restore_geometry)
+            self._capture_restore_pending = True
+            QTimer.singleShot(
+                140,
+                lambda geometry=saved_geometry: self._correct_capture_geometry(geometry),
+            )
         self._capture_geometry = None
         self.raise_()
         self.activateWindow()
+
+    def _correct_capture_geometry(self, geometry: Any) -> None:
+        """Correct a WSLg remap once, unless the user has started moving the app."""
+        if not self._capture_restore_pending:
+            return
+        self._capture_restore_pending = False
+        if self.isVisible() and not self.isMinimized():
+            self.setGeometry(geometry)
 
     def _set_reader_content(self, extraction: dict[str, Any]) -> None:
         identifier = extraction.get("id")
@@ -1789,6 +1794,8 @@ class CompanionWindow(QMainWindow):
 
     def _topbar_mouse_press(self, event: Any) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
+            # A user drag always wins over the one-shot post-capture geometry fix.
+            self._capture_restore_pending = False
             self._drag_offset = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
 
     def _topbar_mouse_move(self, event: Any) -> None:
