@@ -32,6 +32,57 @@ def test_powershell_lookup_explains_how_to_enable_wsl_interop(monkeypatch) -> No
         raise AssertionError("Missing PowerShell should produce a useful WSL hint.")
 
 
+def test_wsl_snapshot_capture_waits_in_one_sta_powershell_process(
+    tmp_path: Path, monkeypatch
+) -> None:
+    windows_path = r"C:\Users\pc\AppData\Local\Temp\larpy-snapshot-test.png"
+    linux_path = "/mnt/c/Users/pc/AppData/Local/Temp/larpy-snapshot-test.png"
+    calls: list[list[str]] = []
+
+    monkeypatch.setattr(qt_app, "_find_powershell_executable", lambda: "powershell.exe")
+    monkeypatch.setattr(Path, "is_file", lambda self: str(self) == linux_path)
+
+    def fake_run(command, **kwargs):
+        calls.append(command)
+        if command[0] == "powershell.exe":
+            assert "-STA" in command
+            assert kwargs["timeout"] == 85
+            script = command[-1]
+            assert "Start-Process 'ms-screenclip:'" in script
+            assert "GetClipboardSequenceNumber" in script
+            assert "while (" in script
+            return qt_app.subprocess.CompletedProcess(
+                command, 0, stdout=windows_path + "\n", stderr=""
+            )
+        assert command == ["wslpath", "-u", windows_path]
+        return qt_app.subprocess.CompletedProcess(
+            command, 0, stdout=linux_path + "\n", stderr=""
+        )
+
+    monkeypatch.setattr(qt_app.subprocess, "run", fake_run)
+
+    assert qt_app._capture_wsl_snapshot_path() == linux_path
+    assert len(calls) == 2
+
+
+def test_wsl_snapshot_capture_reports_cancelled_or_missing_crop(monkeypatch) -> None:
+    monkeypatch.setattr(qt_app, "_find_powershell_executable", lambda: "powershell.exe")
+    monkeypatch.setattr(
+        qt_app.subprocess,
+        "run",
+        lambda command, **kwargs: qt_app.subprocess.CompletedProcess(
+            command, 124, stdout="", stderr=""
+        ),
+    )
+
+    try:
+        qt_app._capture_wsl_snapshot_path()
+    except RuntimeError as exc:
+        assert "No screenshot was received" in str(exc)
+    else:
+        raise AssertionError("A missing screenshot should be reported to the user.")
+
+
 def test_api_key_is_saved_without_exposing_or_overwriting_other_settings(
     tmp_path: Path, monkeypatch
 ) -> None:
