@@ -306,20 +306,20 @@ def test_pix2text_engine_uses_isolated_worker_on_posix(
 def test_pix2text_engine_can_cancel_active_worker(monkeypatch: pytest.MonkeyPatch) -> None:
     class FakeProcess:
         def __init__(self) -> None:
-            self.terminated = False
+            self.killed = False
             self.returncode = None
 
         def poll(self):
             return self.returncode
 
         def terminate(self) -> None:
-            self.terminated = True
             self.returncode = -15
 
         def wait(self, timeout: float | None = None) -> int:
             return self.returncode or 0
 
         def kill(self) -> None:
+            self.killed = True
             self.returncode = -9
 
     engine = Pix2TextEngine()
@@ -329,7 +329,7 @@ def test_pix2text_engine_can_cancel_active_worker(monkeypatch: pytest.MonkeyPatc
 
     engine.cancel()
 
-    assert process.terminated is True
+    assert process.killed is True
 
 
 def test_wrap_extraction_for_provider_frames_ocr_modes_warnings_and_question() -> None:
