@@ -1,35 +1,36 @@
-# Build and stage the native Windows release of L.A.R.P.Y.
-# Usage (PowerShell):
-#   powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1
-# Requires Rust/Cargo. Installer creation additionally requires Inno Setup 6 (ISCC.exe).
+# Build a portable native Windows distribution of L.A.R.P.Y.
+# The build machine needs Python; people running the packaged app do not.
+# Usage: powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
-cargo build --release -p larpy-app --bin larpy
-if ($LASTEXITCODE -ne 0) { throw "cargo build --release failed" }
-
-$stage = Join-Path $root "dist\stage"
-New-Item -ItemType Directory -Force -Path $stage | Out-Null
-Copy-Item "target\release\larpy.exe" (Join-Path $stage "larpy.exe") -Force
-Copy-Item "assets\icon.ico" (Join-Path $stage "icon.ico") -Force
-Copy-Item "README.md" (Join-Path $stage "README.md") -Force
-
-$iscc = Get-Command "ISCC.exe" -ErrorAction SilentlyContinue
-if (-not $iscc) {
-    $candidates = @(
-        "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
-        "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
-    )
-    foreach ($candidate in $candidates) {
-        if (Test-Path $candidate) { $iscc = Get-Item $candidate; break }
-    }
+if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
+    throw "Python 3.11+ is required only to build the Windows package."
 }
-if ($iscc) {
-    & $iscc.Source "packaging\larpy.iss"
-    if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
-    Write-Host "Installer created under dist\."
-} else {
-    Write-Host "Staged native executable at $stage\larpy.exe"
-    Write-Host "Install Inno Setup 6 and rerun to build the installer (packaging\larpy.iss)."
+
+python -m pip install --upgrade pip
+if ($LASTEXITCODE -ne 0) { throw "pip upgrade failed" }
+python -m pip install -e ".[desktop-build]"
+if ($LASTEXITCODE -ne 0) { throw "L.A.R.P.Y. build dependencies failed to install" }
+
+$dist = Join-Path $root "dist"
+$build = Join-Path $root "build"
+$stage = Join-Path $dist "LARPY"
+Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item $build -Recurse -Force -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force -Path $dist | Out-Null
+
+python -m PyInstaller --noconfirm --clean --windowed --onedir --name LARPY --icon "assets\icon.ico" --add-data "assets;assets" --collect-all PySide6 --collect-all shiboken6 --collect-all PIL "scripts\larpy_windows.py"
+if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed to create the Windows application" }
+
+Copy-Item "README.md" (Join-Path $stage "README.txt") -Force
+$archive = Join-Path $dist "LARPY-windows-x64.zip"
+Remove-Item $archive -Force -ErrorAction SilentlyContinue
+Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $archive -CompressionLevel Optimal
+if (-not (Test-Path (Join-Path $stage "LARPY.exe"))) {
+    throw "Packaged executable was not found."
 }
+Write-Host "Portable app: $stage\LARPY.exe"
+Write-Host "Portable archive: $archive"
+Write-Host "End users do not need Python, Rust, Cargo, or a WebView runtime."
