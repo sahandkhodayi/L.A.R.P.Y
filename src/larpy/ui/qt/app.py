@@ -759,7 +759,7 @@ class CompanionWindow(QMainWindow):
             self.reader_feedback.setText(message)
 
     def _apply_state(self, payload: dict[str, Any]) -> None:
-        self._state = payload
+        self._state = {**self._state, **payload}
         messages = payload.get("messages", [])
         self.chat_page_render(messages)
 
