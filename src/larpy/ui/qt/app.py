@@ -190,260 +190,118 @@ def _find_powershell_executable() -> str:
 
 
 def _capture_windows_region_path(convert_to_wsl: bool = True) -> str | None:
-    """Show an adjustable Windows region overlay and return the crop path.
+    """Use the native Windows snipping experience and return its clipboard image.
 
-    When called from WSL, convert the Windows temporary path with wslpath. The
-    overlay is independent of Qt: L.A.R.P.Y. stays hidden while selecting and is
-    restored by the UI whether the user captures a region or presses Escape.
+    L.A.R.P.Y. is hidden before this helper starts. The actual selection UI belongs
+    to Windows, so the app does not draw a dimming layer or intercept desktop input.
+    ScreenClippingHost process lifetime lets us distinguish Escape from a slow
+    clipboard render without leaving the app hidden for the full timeout.
     """
     executable = _find_powershell_executable()
     script = r"""
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
-
-$screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
-if ($screen.Width -lt 100 -or $screen.Height -lt 100) {
-    throw 'Windows did not report a usable virtual desktop.'
+Add-Type -TypeDefinition @'
+using System.Runtime.InteropServices;
+public static class LarpyClipboardSequence {
+    [DllImport("user32.dll")]
+    public static extern uint GetClipboardSequenceNumber();
 }
+'@
 
-$script:selection = [System.Drawing.Rectangle]::Empty
-$script:initialSelection = [System.Drawing.Rectangle]::Empty
-$script:dragStart = [System.Drawing.Point]::Empty
-$script:dragMode = 'none'
-$script:confirmed = $false
-$script:cancelled = $false
-$script:handleRadius = 9
-$form = New-Object System.Windows.Forms.Form
-$form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
-$form.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual
-$form.Bounds = $screen
-$form.TopMost = $true
-$form.ShowInTaskbar = $false
-$form.KeyPreview = $true
-$form.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::None
-$form.BackColor = [System.Drawing.Color]::Fuchsia
-$form.TransparencyKey = [System.Drawing.Color]::Fuchsia
-$form.Opacity = 1.0
-$form.Cursor = [System.Windows.Forms.Cursors]::Cross
+$before = [LarpyClipboardSequence]::GetClipboardSequenceNumber()
+Start-Process 'ms-screenclip:'
+$startedAt = [DateTime]::UtcNow
+$startupDeadline = $startedAt.AddSeconds(15)
+$deadline = $startedAt.AddSeconds(120)
+$hostSeen = $false
+$hostClosedAt = $null
+$clipboardChanged = $false
+$clipboardChangedAt = $null
 
-$form.Add_Paint({
-    param($sender, $eventArgs)
-    $graphics = $eventArgs.Graphics
-    $graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-    $hint = 'DRAG TO SELECT  ·  INSIDE TO MOVE  ·  EDGES TO RESIZE  ·  ENTER TO CAPTURE  ·  ESC TO CANCEL'
-    $font = [System.Drawing.Font]::new('Segoe UI', 10, [System.Drawing.FontStyle]::Bold)
-    $hintBrush = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::White)
-    $hintBack = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(205, 20, 17, 28))
-    $hintSize = $graphics.MeasureString($hint, $font)
-    $hintRect = [System.Drawing.RectangleF]::new(
-        [Math]::Max(12, ($sender.ClientSize.Width - $hintSize.Width) / 2 - 14),
-        16,
-        $hintSize.Width + 28,
-        $hintSize.Height + 16
-    )
-    $graphics.FillRectangle($hintBack, $hintRect)
-    $graphics.DrawString($hint, $font, $hintBrush, ($hintRect.X + 14), ($hintRect.Y + 8))
+while ([DateTime]::UtcNow -lt $deadline) {
+    Start-Sleep -Milliseconds 180
 
-    if ($script:selection.Width -gt 0 -and $script:selection.Height -gt 0) {
-        $outline = [System.Drawing.Pen]::new([System.Drawing.Color]::FromArgb(255, 222, 211, 255), 2)
-        $handleFill = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::White)
-        $handleLine = [System.Drawing.Pen]::new([System.Drawing.Color]::FromArgb(255, 55, 43, 72), 1)
-        $rect = $script:selection
-        $graphics.DrawRectangle($outline, $rect)
-        $points = @(
-            [System.Drawing.Point]::new($rect.Left, $rect.Top),
-            [System.Drawing.Point]::new([int]($rect.Left + $rect.Width / 2), $rect.Top),
-            [System.Drawing.Point]::new($rect.Right, $rect.Top),
-            [System.Drawing.Point]::new($rect.Left, [int]($rect.Top + $rect.Height / 2)),
-            [System.Drawing.Point]::new($rect.Right, [int]($rect.Top + $rect.Height / 2)),
-            [System.Drawing.Point]::new($rect.Left, $rect.Bottom),
-            [System.Drawing.Point]::new([int]($rect.Left + $rect.Width / 2), $rect.Bottom),
-            [System.Drawing.Point]::new($rect.Right, $rect.Bottom)
-        )
-        foreach ($point in $points) {
-            $handle = [System.Drawing.Rectangle]::new(
-                ($point.X - 5), ($point.Y - 5), 10, 10
-            )
-            $graphics.FillRectangle($handleFill, $handle)
-            $graphics.DrawRectangle($handleLine, $handle)
+    $current = [LarpyClipboardSequence]::GetClipboardSequenceNumber()
+    if ($current -ne $before) {
+        $clipboardChanged = $true
+        if ($null -eq $clipboardChangedAt) {
+            $clipboardChangedAt = [DateTime]::UtcNow
         }
-        $outline.Dispose()
-        $handleFill.Dispose()
-        $handleLine.Dispose()
-    }
-    $font.Dispose()
-    $hintBrush.Dispose()
-    $hintBack.Dispose()
-})
-
-$form.Add_MouseDown({
-    param($sender, $eventArgs)
-    if ($eventArgs.Button -ne [System.Windows.Forms.MouseButtons]::Left) { return }
-    $script:dragStart = $eventArgs.Location
-    $script:initialSelection = $script:selection
-    $rect = $script:selection
-    if ($rect.Width -gt 0 -and $rect.Height -gt 0) {
-        $withinY = $eventArgs.Y -ge ($rect.Top - $script:handleRadius) -and $eventArgs.Y -le ($rect.Bottom + $script:handleRadius)
-        $withinX = $eventArgs.X -ge ($rect.Left - $script:handleRadius) -and $eventArgs.X -le ($rect.Right + $script:handleRadius)
-        $nearLeft = $withinY -and ([Math]::Abs($eventArgs.X - $rect.Left) -le $script:handleRadius)
-        $nearRight = $withinY -and ([Math]::Abs($eventArgs.X - $rect.Right) -le $script:handleRadius)
-        $nearTop = $withinX -and ([Math]::Abs($eventArgs.Y - $rect.Top) -le $script:handleRadius)
-        $nearBottom = $withinX -and ([Math]::Abs($eventArgs.Y - $rect.Bottom) -le $script:handleRadius)
-        if ($nearLeft -or $nearRight -or $nearTop -or $nearBottom) {
-            $mode = ''
-            if ($nearLeft) { $mode += 'L' }
-            if ($nearRight) { $mode += 'R' }
-            if ($nearTop) { $mode += 'T' }
-            if ($nearBottom) { $mode += 'B' }
-            $script:dragMode = $mode
-        } elseif ($rect.Contains($eventArgs.Location)) {
-            $script:dragMode = 'move'
-        } else {
-            $script:dragMode = 'draw'
-            $script:selection = [System.Drawing.Rectangle]::new($eventArgs.X, $eventArgs.Y, 0, 0)
-        }
-    } else {
-        $script:dragMode = 'draw'
-        $script:selection = [System.Drawing.Rectangle]::new($eventArgs.X, $eventArgs.Y, 0, 0)
-    }
-    $sender.Invalidate()
-})
-
-$form.Add_MouseMove({
-    param($sender, $eventArgs)
-    $rect = $script:selection
-    if ($script:dragMode -eq 'none') {
-        if ($rect.Width -gt 0 -and $rect.Height -gt 0) {
-            $withinY = $eventArgs.Y -ge ($rect.Top - $script:handleRadius) -and $eventArgs.Y -le ($rect.Bottom + $script:handleRadius)
-            $withinX = $eventArgs.X -ge ($rect.Left - $script:handleRadius) -and $eventArgs.X -le ($rect.Right + $script:handleRadius)
-            $left = $withinY -and ([Math]::Abs($eventArgs.X - $rect.Left) -le $script:handleRadius)
-            $right = $withinY -and ([Math]::Abs($eventArgs.X - $rect.Right) -le $script:handleRadius)
-            $top = $withinX -and ([Math]::Abs($eventArgs.Y - $rect.Top) -le $script:handleRadius)
-            $bottom = $withinX -and ([Math]::Abs($eventArgs.Y - $rect.Bottom) -le $script:handleRadius)
-            if (($left -and $top) -or ($right -and $bottom)) {
-                $sender.Cursor = [System.Windows.Forms.Cursors]::SizeNWSE
-            } elseif (($right -and $top) -or ($left -and $bottom)) {
-                $sender.Cursor = [System.Windows.Forms.Cursors]::SizeNESW
-            } elseif ($left -or $right) {
-                $sender.Cursor = [System.Windows.Forms.Cursors]::SizeWE
-            } elseif ($top -or $bottom) {
-                $sender.Cursor = [System.Windows.Forms.Cursors]::SizeNS
-            } elseif ($rect.Contains($eventArgs.Location)) {
-                $sender.Cursor = [System.Windows.Forms.Cursors]::SizeAll
-            } else {
-                $sender.Cursor = [System.Windows.Forms.Cursors]::Cross
+        try {
+            $image = [Windows.Forms.Clipboard]::GetImage()
+            if ($null -ne $image) {
+                $path = Join-Path $env:TEMP (
+                    'larpy-snapshot-' + [Guid]::NewGuid().ToString('N') + '.png'
+                )
+                $image.Save($path, [Drawing.Imaging.ImageFormat]::Png)
+                $image.Dispose()
+                [Console]::WriteLine($path)
+                exit 0
             }
+        } catch {
+            # Clipboard image formats can be delayed-rendered by Windows; retry.
         }
-        return
+        if ([DateTime]::UtcNow -gt $clipboardChangedAt.AddSeconds(10)) {
+            [Console]::WriteLine('CANCELLED')
+            exit 0
+        }
     }
 
-    $dx = $eventArgs.X - $script:dragStart.X
-    $dy = $eventArgs.Y - $script:dragStart.Y
-    $initial = $script:initialSelection
-    if ($script:dragMode -eq 'draw') {
-        $left = [Math]::Min($script:dragStart.X, $eventArgs.X)
-        $top = [Math]::Min($script:dragStart.Y, $eventArgs.Y)
-        $width = [Math]::Abs($dx)
-        $height = [Math]::Abs($dy)
-        $script:selection = [System.Drawing.Rectangle]::new($left, $top, $width, $height)
-    } elseif ($script:dragMode -eq 'move') {
-        $newX = [Math]::Max(0, [Math]::Min(($screen.Width - $initial.Width), ($initial.Left + $dx)))
-        $newY = [Math]::Max(0, [Math]::Min(($screen.Height - $initial.Height), ($initial.Top + $dy)))
-        $script:selection = [System.Drawing.Rectangle]::new(
-            $newX, $newY, $initial.Width, $initial.Height
-        )
-    } else {
-        $left = $initial.Left
-        $right = $initial.Right
-        $top = $initial.Top
-        $bottom = $initial.Bottom
-        if ($script:dragMode.Contains('L')) { $left = [Math]::Max(0, [Math]::Min($initial.Right - 24, ($initial.Left + $dx))) }
-        if ($script:dragMode.Contains('R')) { $right = [Math]::Min($screen.Width, [Math]::Max($initial.Left + 24, ($initial.Right + $dx))) }
-        if ($script:dragMode.Contains('T')) { $top = [Math]::Max(0, [Math]::Min($initial.Bottom - 24, ($initial.Top + $dy))) }
-        if ($script:dragMode.Contains('B')) { $bottom = [Math]::Min($screen.Height, [Math]::Max($initial.Top + 24, ($initial.Bottom + $dy))) }
-        $script:selection = [System.Drawing.Rectangle]::FromLTRB($left, $top, $right, $bottom)
-    }
-    $sender.Invalidate()
-})
-
-$form.Add_MouseUp({
-    param($sender, $eventArgs)
-    if ($eventArgs.Button -eq [System.Windows.Forms.MouseButtons]::Left) {
-        if ($script:dragMode -eq 'draw' -and (
-            $script:selection.Width -lt 24 -or $script:selection.Height -lt 24
-        )) {
-            $script:selection = [System.Drawing.Rectangle]::Empty
+    $clipHosts = @(Get-Process -Name 'ScreenClippingHost' -ErrorAction SilentlyContinue)
+    if ($clipHosts.Count -gt 0) {
+        $hostSeen = $true
+        $hostClosedAt = $null
+    } elseif ($hostSeen) {
+        if ($null -eq $hostClosedAt) {
+            $hostClosedAt = [DateTime]::UtcNow
+        } elseif ([DateTime]::UtcNow -gt $hostClosedAt.AddSeconds(10)) {
+            # Windows closed the selector without placing an image on the clipboard.
+            [Console]::WriteLine('CANCELLED')
+            exit 0
         }
-        $script:dragMode = 'none'
-        $sender.Invalidate()
+    } elseif ([DateTime]::UtcNow -gt $startupDeadline) {
+        throw 'Windows Snipping Tool did not start its screen-clipping selector.'
     }
-})
-
-$form.Add_KeyDown({
-    param($sender, $eventArgs)
-    if ($eventArgs.KeyCode -eq [System.Windows.Forms.Keys]::Escape) {
-        $script:cancelled = $true
-        $sender.Close()
-        $eventArgs.Handled = $true
-    } elseif ($eventArgs.KeyCode -eq [System.Windows.Forms.Keys]::Enter) {
-        if ($script:selection.Width -ge 24 -and $script:selection.Height -ge 24) {
-            $script:confirmed = $true
-            $sender.Close()
-        }
-        $eventArgs.Handled = $true
-    }
-})
-$form.Add_Shown({ param($sender, $eventArgs) $sender.Activate() })
-try {
-    [void]$form.ShowDialog()
-} finally {
-    $form.Dispose()
 }
 
-if (-not $script:confirmed -or $script:cancelled) {
-    [Console]::WriteLine('CANCELLED')
-    exit 0
-}
-
-Start-Sleep -Milliseconds 120
-$bitmap = [System.Drawing.Bitmap]::new($script:selection.Width, $script:selection.Height)
-$graphics = [System.Drawing.Graphics]::FromImage($bitmap)
-try {
-    $sourceX = $screen.Left + $script:selection.Left
-    $sourceY = $screen.Top + $script:selection.Top
-    $graphics.CopyFromScreen($sourceX, $sourceY, 0, 0, $bitmap.Size)
-    $path = Join-Path $env:TEMP (
-        'larpy-snapshot-' + [Guid]::NewGuid().ToString('N') + '.png'
-    )
-    $bitmap.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
-    [Console]::WriteLine($path)
-} finally {
-    $graphics.Dispose()
-    $bitmap.Dispose()
-}
+[Console]::Error.WriteLine('Windows screen clipping timed out.')
+exit 124
 """
     try:
         result = subprocess.run(
-            [executable, "-NoLogo", "-NoProfile", "-NonInteractive", "-STA", "-Command", script],
+            [
+                executable,
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-STA",
+                "-Command",
+                script,
+            ],
             capture_output=True,
             text=True,
-            timeout=300,
+            timeout=135,
             check=False,
         )
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(
-            "The region selector timed out. L.A.R.P.Y. will return; try Snapshot again."
+            "Windows screen clipping timed out. L.A.R.P.Y. will return; try Snapshot again."
         ) from exc
     except OSError as exc:
         raise RuntimeError(
-            "WSL could not start the Windows region selector. Check Windows process interop."
+            "WSL could not start Windows Snipping Tool. Check Windows process interop."
         ) from exc
 
+    if result.returncode == 124:
+        raise RuntimeError(
+            "Windows screen clipping timed out. L.A.R.P.Y. has been restored."
+        )
     if result.returncode != 0:
         detail = result.stderr.strip() or result.stdout.strip()
         raise RuntimeError(
-            f"Windows region selector failed (exit {result.returncode}). {detail}"
+            f"Windows Snipping Tool failed (exit {result.returncode}). {detail}"
         )
 
     windows_path = next(
@@ -454,7 +312,7 @@ try {
         return None
     if not windows_path:
         raise RuntimeError(
-            "The region selector closed without returning an image. Try Snapshot again."
+            "Snipping Tool closed without returning an image. Try Snapshot again."
         )
 
     if not convert_to_wsl:
