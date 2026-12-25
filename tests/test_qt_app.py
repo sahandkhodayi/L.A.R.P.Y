@@ -67,8 +67,30 @@ def test_wsl_snapshot_capture_uses_adjustable_full_desktop_overlay(
 
     monkeypatch.setattr(qt_app.subprocess, "run", fake_run)
 
-    assert qt_app._capture_wsl_snapshot_path() == linux_path
+    assert qt_app._capture_windows_region_path() == linux_path
     assert len(calls) == 2
+
+
+
+def test_native_windows_snapshot_keeps_the_windows_image_path(monkeypatch) -> None:
+    windows_path = r"C:\Users\pc\AppData\Local\Temp\larpy-snapshot-native.png"
+    calls: list[list[str]] = []
+
+    monkeypatch.setattr(qt_app, "_find_powershell_executable", lambda: "powershell.exe")
+    monkeypatch.setattr(Path, "is_file", lambda self: str(self) == windows_path)
+
+    def fake_run(command, **kwargs):
+        calls.append(command)
+        assert command[0] == "powershell.exe"
+        assert "-STA" in command
+        return qt_app.subprocess.CompletedProcess(
+            command, 0, stdout=windows_path + "\\n", stderr=""
+        )
+
+    monkeypatch.setattr(qt_app.subprocess, "run", fake_run)
+
+    assert qt_app._capture_windows_region_path(convert_to_wsl=False) == windows_path
+    assert len(calls) == 1
 
 
 def test_wsl_snapshot_capture_escape_is_a_clean_cancel(monkeypatch) -> None:
@@ -81,7 +103,7 @@ def test_wsl_snapshot_capture_escape_is_a_clean_cancel(monkeypatch) -> None:
         ),
     )
 
-    assert qt_app._capture_wsl_snapshot_path() is None
+    assert qt_app._capture_windows_region_path() is None
 
 
 
