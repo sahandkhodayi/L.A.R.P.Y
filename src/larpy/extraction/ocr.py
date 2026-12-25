@@ -211,6 +211,8 @@ class Pix2TextEngine:
                     if self._active_process is process:
                         self._active_process = None
 
+        if process is None:
+            raise OcrError("The isolated OCR worker did not start.")
         if self._cancel_requested.is_set():
             raise OcrError("Local OCR was cancelled.")
         if process.returncode == 10:
