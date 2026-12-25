@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import os
 import sys
+import traceback
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable
@@ -112,6 +113,11 @@ QFrame#message-user { background: #202b2f; border: 1px solid #334246; border-rad
 QFrame#message-assistant { background: #141c1f; border: 1px solid #263438; border-radius: 14px; }
 QFrame#preview { background: #111719; border: 1px dashed #465653; border-radius: 14px; }
 QLabel#small { color: #9ba79f; font-size: 11px; }
+QMessageBox { background: #141a1d; color: #eef1e8; }
+QMessageBox QLabel { color: #eef1e8; min-width: 360px; }
+QMessageBox QPushButton { color: #eef1e8; background: #202b2f; border: 1px solid #40504d;
+    border-radius: 9px; padding: 8px 18px; min-width: 72px; }
+QMessageBox QPushButton:hover { background: #2b393d; }
 """
 
 
@@ -126,6 +132,27 @@ def _asset_path(name: str) -> Path:
 
 def _user_env_path() -> Path:
     return Path.home() / ".larpy" / ".env"
+
+
+def _record_exception(context: str, exc: BaseException) -> str:
+    """Persist a full traceback and return a useful, user-facing error summary."""
+    detail = str(exc).strip() or "(no error message supplied)"
+    summary = f"{type(exc).__name__}: {detail}"
+    log_path = Path.home() / ".larpy" / "logs" / "larpy.log"
+    formatted = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+    try:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        with log_path.open("a", encoding="utf-8") as log_file:
+            log_file.write(f"\\n--- {context}: {summary} ---\\n")
+            log_file.write(formatted)
+            if not formatted.endswith("\\n"):
+                log_file.write("\\n")
+        return f"{summary}\\n\\nFull traceback saved to:\\n{log_path}"
+    except OSError as log_error:
+        print(f"{context}: {summary}", file=sys.stderr)
+        print(formatted, file=sys.stderr)
+        print(f"Could not write the error log: {log_error}", file=sys.stderr)
+        return f"{summary}\\n\\nThe full traceback could not be saved; run L.A.R.P.Y. from a terminal."
 
 
 def _write_user_api_key(api_key: str) -> Path:
@@ -217,7 +244,8 @@ class FunctionWorker(QRunnable):
         try:
             self.signals.succeeded.emit(self.name, self.function())
         except Exception as exc:  # noqa: BLE001 - surfaced safely in the UI
-            self.signals.failed.emit(self.name, str(exc))
+            message = _record_exception(f"{self.name} task", exc)
+            self.signals.failed.emit(self.name, message)
         finally:
             self.signals.finished.emit(self.name)
 
@@ -1269,7 +1297,8 @@ def run_from_environment(argv: list[str] | None = None) -> int:
     try:
         window = CompanionWindow(settings)
     except Exception as exc:  # noqa: BLE001 - startup failure should be actionable
-        QMessageBox.critical(None, "L.A.R.P.Y. could not start", str(exc))
+        message = _record_exception("desktop startup", exc)
+        QMessageBox.critical(None, "L.A.R.P.Y. could not start", message)
         return 1
     window.show()
     return app.exec()
