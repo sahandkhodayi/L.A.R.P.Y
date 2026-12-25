@@ -638,8 +638,8 @@ class CompanionWindow(QMainWindow):
         self.image_preview = QLabel("Drop in a page, formula or screenshot")
         self.image_preview.setObjectName("preview")
         self.image_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.image_preview.setMinimumHeight(128)
-        self.image_preview.setMaximumHeight(160)
+        self.image_preview.setMinimumHeight(108)
+        self.image_preview.setMaximumHeight(132)
         self.image_preview.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         layout.addWidget(self.image_preview)
 
@@ -657,7 +657,7 @@ class CompanionWindow(QMainWindow):
         self.reader_editor.setPlaceholderText(
             "OCR text and LaTeX will appear here. Correct symbols before sending."
         )
-        self.reader_editor.setMinimumHeight(150)
+        self.reader_editor.setMinimumHeight(124)
         layout.addWidget(self.reader_editor, 1)
         self.reader_question = QLineEdit()
         self.reader_question.setPlaceholderText("Optional question for Ask mode…")
@@ -795,6 +795,17 @@ class CompanionWindow(QMainWindow):
         if name == "bootstrap":
             self._apply_state(result)
             startup_error = result.get("startup_error")
+            ocr_state = result.get("reader", {}).get("ocr", {})
+            ocr_available = bool(ocr_state.get("available"))
+            self.ocr_button.setEnabled(ocr_available)
+            if not ocr_available:
+                self.reader_feedback.setText(
+                    str(ocr_state.get("reason") or "Local OCR is not installed.")
+                )
+            else:
+                self.reader_feedback.setText(
+                    "Local Pix2Text is ready · review extracted text before sending."
+                )
             if startup_error:
                 self._set_status("CHECK STORAGE")
                 self.connection_feedback.setText(startup_error)
