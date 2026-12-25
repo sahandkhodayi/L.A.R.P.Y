@@ -1234,6 +1234,10 @@ async fn run_backend(
                 }
             }
             Command::EndListening => {
+                // Ignore stray releases (for example after a failed start or consent modal).
+                if !matches!(shared.state.current(), AssistantState::Listening) {
+                    continue;
+                }
                 shared.state.set(AssistantState::Thinking);
                 shared.emit(UiEvent::VoiceListeningStopped);
                 let shared = shared.clone();

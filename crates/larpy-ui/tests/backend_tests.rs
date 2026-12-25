@@ -80,7 +80,9 @@ fn read_request(stream: &mut TcpStream) -> (String, String, String) {
         }
         body.extend_from_slice(&buffer[..read]);
     }
-    let body_text = String::from_utf8_lossy(&body[..body.len().min(content_length.max(body.len()))]).to_string();
+    let body_text =
+        String::from_utf8_lossy(&body[..body.len().min(content_length.max(body.len()))])
+            .to_string();
     (method, path, body_text)
 }
 
@@ -171,7 +173,10 @@ fn make_settings(db_path: PathBuf, base_url: &str) -> (Settings, HashMap<String,
     env.insert("LARPY_API_KEY".into(), "sk-test-backend-key".into());
     env.insert("LARPY_BASE_URL".into(), base_url.into());
     env.insert("LARPY_MODEL".into(), "model-a".into());
-    env.insert("LARPY_DB_PATH".into(), db_path.to_string_lossy().to_string());
+    env.insert(
+        "LARPY_DB_PATH".into(),
+        db_path.to_string_lossy().to_string(),
+    );
     let settings = Settings::from_env_map(&env).unwrap();
     (settings, env)
 }
@@ -248,7 +253,10 @@ fn backend_streams_persists_restarts_reader_and_cancels() {
             _ => None,
         })
         .unwrap();
-    assert!(test_result.is_ok(), "connection test failed: {test_result:?}");
+    assert!(
+        test_result.is_ok(),
+        "connection test failed: {test_result:?}"
+    );
     assert_eq!(test_result.unwrap().reply, "L.A.R.P.Y. online");
 
     assert!(handle.send(Command::ListModels {
@@ -273,7 +281,9 @@ fn backend_streams_persists_restarts_reader_and_cancels() {
     // Reader import (local preview), edit/save and delete.
     let image_path = dir.join("page.png");
     std::fs::write(&image_path, tiny_png()).unwrap();
-    assert!(handle.send(Command::ImportImage(image_path.to_string_lossy().to_string())));
+    assert!(handle.send(Command::ImportImage(
+        image_path.to_string_lossy().to_string()
+    )));
     let events = drain_until(&handle, Duration::from_secs(5), |event| {
         matches!(event, UiEvent::ReaderDocument(_))
     });
@@ -285,7 +295,11 @@ fn backend_streams_persists_restarts_reader_and_cancels() {
         })
         .unwrap();
     assert_eq!(document.record.source_kind, "image_file");
-    assert!(document.preview_png.as_ref().map(|bytes| !bytes.is_empty()).unwrap_or(false));
+    assert!(document
+        .preview_png
+        .as_ref()
+        .map(|bytes| !bytes.is_empty())
+        .unwrap_or(false));
     let extraction_id = document.record.id;
     assert!(handle.send(Command::SaveExtraction {
         id: extraction_id,
@@ -304,16 +318,20 @@ fn backend_streams_persists_restarts_reader_and_cancels() {
     assert_eq!(saved.markdown, "Edited notes $x^2$");
     assert!(saved.image_path.is_some());
     assert!(handle.send(Command::DeleteExtraction(extraction_id)));
-    drain_until(&handle, Duration::from_secs(5), |event| {
-        matches!(event, UiEvent::ReaderDocumentDeleted(id) if *id == extraction_id)
-    });
+    drain_until(
+        &handle,
+        Duration::from_secs(5),
+        |event| matches!(event, UiEvent::ReaderDocumentDeleted(id) if *id == extraction_id),
+    );
 
     // Save preferences from the UI command path.
-    let mut preferences = AppPreferences::default();
-    preferences.theme = "amber".into();
-    preferences.voice_consent = true;
-    preferences.stt_language = "fa-IR".into();
-    preferences.reduced_motion = true;
+    let preferences = AppPreferences {
+        theme: "amber".into(),
+        voice_consent: true,
+        stt_language: "fa-IR".into(),
+        reduced_motion: true,
+        ..Default::default()
+    };
     assert!(handle.send(Command::SavePreferences(preferences.clone())));
     let events = drain_until(&handle, Duration::from_secs(5), |event| {
         matches!(event, UiEvent::PreferencesSaved(_))
@@ -355,7 +373,10 @@ fn backend_streams_persists_restarts_reader_and_cancels() {
     // Cancellation keeps partial text only in the event, never persisted.
     assert!(handle.send(Command::SendMessage("SLOW request".into())));
     let events = drain_until(&handle, Duration::from_secs(5), |event| {
-        matches!(event, UiEvent::TextDelta { .. } | UiEvent::TurnFailed { .. })
+        matches!(
+            event,
+            UiEvent::TextDelta { .. } | UiEvent::TurnFailed { .. }
+        )
     });
     let saw_delta = events
         .iter()
@@ -364,7 +385,10 @@ fn backend_streams_persists_restarts_reader_and_cancels() {
     let started = Instant::now();
     assert!(handle.send(Command::CancelTurn));
     let events = drain_until(&handle, Duration::from_secs(5), |event| {
-        matches!(event, UiEvent::TurnCancelled { .. } | UiEvent::TurnFailed { .. })
+        matches!(
+            event,
+            UiEvent::TurnCancelled { .. } | UiEvent::TurnFailed { .. }
+        )
     });
     assert!(started.elapsed() < Duration::from_secs(2));
     let cancelled = events

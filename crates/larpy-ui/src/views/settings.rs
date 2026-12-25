@@ -347,11 +347,7 @@ fn appearance_section(app: &App, t: Tokens) -> Element<'_, Message> {
             ),
             t
         ),
-        hint_row(
-            "Always on top",
-            if app.preferences.on_top { "On" } else { "Off" },
-            t
-        ),
+        hint_row("Always on top", "Not yet available in the Rust build", t),
     ]
     .width(Length::Fill);
     section("Appearance", "Native desktop theme and motion", body, t)
@@ -396,6 +392,7 @@ fn voice_section(app: &App, t: Tokens) -> Element<'_, Message> {
             .width(Length::Fixed(86.0)),
         slider(0.5..=2.0, app.preferences.tts_rate, Message::TtsRateChanged)
             .step(0.05)
+            .on_release(Message::SavePreferences)
             .width(Length::Fixed(180.0)),
         Space::with_width(8),
         text(format!("{:.2}×", app.preferences.tts_rate))
@@ -404,8 +401,30 @@ fn voice_section(app: &App, t: Tokens) -> Element<'_, Message> {
     ]
     .align_y(Alignment::Center);
 
-    let language =
-        input("en-US", &app.preferences.stt_language, t).on_input(Message::LanguageSelected);
+    let language = row![
+        small_btn(
+            "English · en-US",
+            if app.preferences.stt_language == "en-US" {
+                ButtonKind::ChipActive
+            } else {
+                ButtonKind::ChipIdle
+            },
+            t,
+            Some(Message::LanguageSelected("en-US".into()))
+        ),
+        small_btn(
+            "Persian · fa-IR",
+            if app.preferences.stt_language == "fa-IR" {
+                ButtonKind::ChipActive
+            } else {
+                ButtonKind::ChipIdle
+            },
+            t,
+            Some(Message::LanguageSelected("fa-IR".into()))
+        ),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
     let voice_name = input(
         "System default voice (optional)",
         &app.preferences.tts_voice,
@@ -478,9 +497,15 @@ fn voice_section(app: &App, t: Tokens) -> Element<'_, Message> {
         Space::with_height(12),
         rate,
         Space::with_height(8),
-        text("Speech recognition language").size(11).color(t.muted),
+        text("Speech recognition language (passed to the selected speech engine)")
+            .size(11)
+            .color(t.muted),
         Space::with_height(4),
         language,
+        Space::with_height(3),
+        text("English and Persian are supported where the configured speech engine supports them.")
+            .size(10)
+            .color(t.faint),
         Space::with_height(8),
         text("Text-to-speech voice").size(11).color(t.muted),
         Space::with_height(4),
