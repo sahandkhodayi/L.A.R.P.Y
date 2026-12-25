@@ -1,11 +1,12 @@
 # L.A.R.P.Y. — Desktop AI Companion
 
-L.A.R.P.Y. is a compact desktop assistant built around two real workflows:
+L.A.R.P.Y. is a small desktop study companion. Chat is the main surface; Snapshot and study tools are built into the conversation flow:
 
-- **Reader:** capture or import a textbook page, formula, screenshot or error; review extracted text/LaTeX; then ask for an explanation, a worked solution, notes, a quiz or a focused answer.
-- **Companion:** a persistent, streaming assistant for research, study, planning and code questions, with local conversation history.
+- **Chat:** a persistent, streaming assistant for learning, problem-solving, planning and questions, with local conversation history.
+- **Snapshot:** capture or import a textbook page, formula, screenshot or error; review locally extracted text/math; then ask the assistant about it.
+- **Study tools:** quick actions for step-by-step explanations, study plans, notes, quizzes, flashcards and breaking goals into steps.
 
-The current desktop UI is built with **native PySide6 / Qt Widgets**. It is not a website, browser app, WebView, Electron app, Tauri app or terminal-only interface. The default window is a small floating workbench, not a full-screen chatbot. The original Iced/Rust implementation remains in the repository as a separate prototype, but it is not needed to run or package the current app.
+The current desktop UI is built with **native PySide6 / Qt Widgets**. It is not a website, browser app, WebView, Electron app, Tauri app or terminal-only interface. The default window is a compact floating study assistant that opens directly into chat, not a dashboard. The original Iced/Rust implementation remains in the repository as a separate prototype, but it is not needed to run or package the current app.
 
 ## Run it
 
@@ -57,9 +58,9 @@ Configure the app with:
 
 A root `.env` is supported for development. The first-run dialog saves the key to the per-user `~/.larpy/.env` configuration file and does not display it again. Keep both files out of source control.
 
-## Reader and OCR
+## Snapshot and OCR
 
-Reader supports local image import, preview, capture through the platform backend, an editable Markdown/LaTeX text area, local page saving and six study actions: Explain, Math Tutor, Solve, Notes, Quiz and Ask.
+Snapshot supports local image import, preview, capture through the platform backend, an editable Markdown/LaTeX text area, local page saving and study actions: Explain, Math Tutor, Solve, Notes, Quiz and Ask.
 
 The OCR engine is **Pix2Text**, CPU-only and optional. **Do not install `.[ocr]` directly on Linux before installing CPU PyTorch.** Recent PyTorch Linux wheels on the default PyPI index can bundle CUDA 13 and NVIDIA libraries, which are unnecessary for this CPU OCR workflow.
 
@@ -75,9 +76,10 @@ Without the OCR extra, image import/preview/editing and manual text entry still 
 
 ## Design direction
 
-- Compact frameless desktop window with an expand control, restrained graphite/olive palette and a custom animated orbital-lens mascot.
-- Home opens on the **Reader / workbench**. Chat is one tool inside the assistant, not the whole product.
-- Streaming, cancellation, local history and SQLite persistence are handled by the existing `DesktopRuntime` and `ConversationService`.
+- Compact frameless desktop window that opens directly into chat.
+- Black/charcoal surfaces with a restrained violet accent. No animated orb, mascot illustration, dashboard or decorative hero screen.
+- Snapshot is a tool, not the home screen. Study actions live in a small Tools menu beside the chat composer.
+- Streaming, cancellation, history and SQLite persistence are handled by the existing `DesktopRuntime` and `ConversationService`.
 - No voice/microphone workflow in the current UI.
 
 ## Maintainer build
@@ -98,7 +100,7 @@ This creates `dist\\LARPY\\LARPY.exe` and `dist\\LARPY-windows-x64.zip`. GitHub 
 
 ## Code map
 
-- `src/larpy/ui/qt/app.py` — native Qt workbench, pages, styling, mascot, first-run setup.
+- `src/larpy/ui/qt/app.py` — native Qt chat-first companion, Snapshot page, study tools, styling and first-run setup.
 - `src/larpy/ui/desktop/controller.py` — background asyncio runtime, streaming events, chat/Reader operations.
 - `src/larpy/conversation/` — provider-neutral conversation orchestration and persistence.
 - `src/larpy/providers/` — OpenAI-compatible TokenRouter client and SSE streaming.
