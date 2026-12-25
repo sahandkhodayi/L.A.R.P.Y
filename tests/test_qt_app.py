@@ -55,6 +55,7 @@ def test_windows_capture_uses_native_screen_clipping(
             script = command[-1]
             assert "Start-Process 'ms-screenclip:'" in script
             assert "GetClipboardSequenceNumber" in script
+            assert "GetAsyncKeyState(0x1B)" in script
             assert "[Windows.Forms.Clipboard]::GetImage()" in script
             assert "Get-Process -Name 'ScreenClippingHost'" in script
             assert "CANCELLED" in script
