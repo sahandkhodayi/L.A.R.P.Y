@@ -32,7 +32,7 @@ def test_powershell_lookup_explains_how_to_enable_wsl_interop(monkeypatch) -> No
         raise AssertionError("Missing PowerShell should produce a useful WSL hint.")
 
 
-def test_wsl_snapshot_capture_waits_in_one_sta_powershell_process(
+def test_wsl_snapshot_capture_uses_adjustable_full_desktop_overlay(
     monkeypatch
 ) -> None:
     windows_path = r"C:\Users\pc\AppData\Local\Temp\larpy-snapshot-test.png"
@@ -46,11 +46,17 @@ def test_wsl_snapshot_capture_waits_in_one_sta_powershell_process(
         calls.append(command)
         if command[0] == "powershell.exe":
             assert "-STA" in command
-            assert kwargs["timeout"] == 40
+            assert kwargs["timeout"] == 300
             script = command[-1]
-            assert "Start-Process 'ms-screenclip:'" in script
-            assert "GetClipboardSequenceNumber" in script
-            assert "while (" in script
+            assert "SystemInformation]::VirtualScreen" in script
+            assert "Add_MouseDown" in script
+            assert "Add_MouseMove" in script
+            assert "Add_MouseUp" in script
+            assert "SizeAll" in script
+            assert "SizeNWSE" in script
+            assert "Keys]::Enter" in script
+            assert "Keys]::Escape" in script
+            assert "CopyFromScreen" in script
             return qt_app.subprocess.CompletedProcess(
                 command, 0, stdout=windows_path + "\n", stderr=""
             )
@@ -65,22 +71,18 @@ def test_wsl_snapshot_capture_waits_in_one_sta_powershell_process(
     assert len(calls) == 2
 
 
-def test_wsl_snapshot_capture_reports_cancelled_or_missing_crop(monkeypatch) -> None:
+def test_wsl_snapshot_capture_escape_is_a_clean_cancel(monkeypatch) -> None:
     monkeypatch.setattr(qt_app, "_find_powershell_executable", lambda: "powershell.exe")
     monkeypatch.setattr(
         qt_app.subprocess,
         "run",
         lambda command, **kwargs: qt_app.subprocess.CompletedProcess(
-            command, 124, stdout="", stderr=""
+            command, 0, stdout="CANCELLED\\n", stderr=""
         ),
     )
 
-    try:
-        qt_app._capture_wsl_snapshot_path()
-    except RuntimeError as exc:
-        assert "No screenshot was received" in str(exc)
-    else:
-        raise AssertionError("A missing screenshot should be reported to the user.")
+    assert qt_app._capture_wsl_snapshot_path() is None
+
 
 
 def test_api_key_is_saved_without_exposing_or_overwriting_other_settings(
