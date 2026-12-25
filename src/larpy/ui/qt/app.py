@@ -207,6 +207,9 @@ using System.Runtime.InteropServices;
 public static class LarpyClipboardSequence {
     [DllImport("user32.dll")]
     public static extern uint GetClipboardSequenceNumber();
+
+    [DllImport("user32.dll")]
+    public static extern short GetAsyncKeyState(int virtualKey);
 }
 '@
 
@@ -221,6 +224,14 @@ $clipboardChangedAt = $null
 
 while ([DateTime]::UtcNow -lt $deadline) {
     Start-Sleep -Milliseconds 100
+
+    if (
+        $hostSeen -and
+        (([LarpyClipboardSequence]::GetAsyncKeyState(0x1B) -band 0x8000) -ne 0)
+    ) {
+        [Console]::WriteLine('CANCELLED')
+        exit 0
+    }
 
     $current = [LarpyClipboardSequence]::GetClipboardSequenceNumber()
     if ($current -ne $before) {
