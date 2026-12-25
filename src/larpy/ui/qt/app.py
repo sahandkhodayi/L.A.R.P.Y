@@ -759,7 +759,7 @@ class CompanionWindow(QMainWindow):
 
         limits = QLabel(
             "Voice is disabled. Local OCR uses the optional Pix2Text CPU extra. "
-            "For WSLg, import an image instead of capturing a Windows application."
+            "From WSLg, Snapshot opens Windows Snipping Tool and returns the crop to Chat."
         )
         limits.setObjectName("small")
         limits.setWordWrap(True)
@@ -840,11 +840,18 @@ class CompanionWindow(QMainWindow):
                 )
                 if identifier is not None and ocr_available:
                     self._set_reader_status("Screenshot captured · extracting text locally…")
+                    self._set_status("READING")
                     self._run_task("ocr", lambda: self.runtime.run_ocr(identifier))
                 else:
                     self._set_reader_status(
-                        "Screenshot captured. OCR is not installed; open Snapshot to review it."
+                        "Screenshot is attached locally. Install CPU OCR to read its contents."
                     )
+                    self.chat_page_add_bubble(
+                        "assistant",
+                        "Screenshot attached. I can read its contents once local OCR is installed; "
+                        "the image itself is not uploaded to the text model."
+                    )
+                    self._set_status("SNAPSHOT READY")
             if name == "import":
                 self._set_reader_status("Image loaded · run local OCR")
             elif name in ("capture", "windows_snip_import"):
@@ -860,6 +867,7 @@ class CompanionWindow(QMainWindow):
                         "Screenshot captured. I’ve read the text locally — ask me about it."
                     )
                     self._set_reader_status("Screenshot text is ready and will be included with your next message.")
+                    self._set_status("SNAPSHOT READY")
                 else:
                     self._set_reader_status("OCR complete · no text found. You can edit it in Snapshot.")
             else:
@@ -1393,12 +1401,15 @@ class CompanionWindow(QMainWindow):
         self.show()
         if saved_geometry is not None:
             self.setGeometry(saved_geometry)
-            QTimer.singleShot(
-                0,
-                lambda geometry=saved_geometry: (
-                    self.setGeometry(geometry) if self.isVisible() else None
-                ),
-            )
+
+            def restore_geometry(geometry=saved_geometry) -> None:
+                if self.isVisible():
+                    self.setGeometry(geometry)
+
+            # Some WSLg compositors re-center frameless windows after remapping.
+            # Reapply the captured geometry after the show/activation cycle settles.
+            QTimer.singleShot(0, restore_geometry)
+            QTimer.singleShot(120, restore_geometry)
         self._capture_geometry = None
         self.raise_()
         self.activateWindow()
