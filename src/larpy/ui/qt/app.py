@@ -805,6 +805,8 @@ class CompanionWindow(QMainWindow):
             QTimer.singleShot(50, self._finish_close_if_ready)
 
     def _task_succeeded(self, name: str, result: Any) -> None:
+        if self._closing:
+            return
         if name == "bootstrap":
             self._apply_state(result)
             startup_error = result.get("startup_error")
