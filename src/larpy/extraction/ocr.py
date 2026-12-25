@@ -11,6 +11,10 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import json
+import os
+import subprocess
+import sys
 import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -21,7 +25,8 @@ from larpy.errors import OcrError, OcrTimeoutError, OcrUnavailableError
 from larpy.extraction.formatter import DEFAULT_LOW_CONFIDENCE, format_ocr_blocks
 from larpy.extraction.models import ExtractionBlock, ExtractionWarning
 
-DEFAULT_OCR_TIMEOUT = 180.0
+DEFAULT_OCR_TIMEOUT = 225.0
+_PIX2TEXT_PROCESS_TIMEOUT = 210.0
 _PIX2TEXT_INSTALL_HINT = 'Install the optional local OCR extra: pip install -e ".[ocr]"'
 
 
@@ -60,6 +65,8 @@ class Pix2TextEngine:
     def __init__(self, *, engine: Any | None = None) -> None:
         self._engine = engine
         self._lock = threading.Lock()
+        self._process_lock = threading.Lock()
+        self._active_process: subprocess.Popen[str] | None = None
         self._version: str | None = None
 
     @property
@@ -107,6 +114,12 @@ class Pix2TextEngine:
         return self._engine
 
     def recognize(self, image_path: Path) -> Sequence[Mapping[str, Any]]:
+        # In WSL/Linux, isolate torch/Pix2Text in a child process. A stuck native
+        # CPU kernel can then be terminated without wedging the asyncio loop or
+        # leaving a non-cancellable executor thread behind.
+        if self._engine is None and os.name == "posix":
+            return self._recognize_isolated(image_path)
+
         with self._lock:
             engine = self._ensure_engine()
             try:
@@ -126,6 +139,97 @@ class Pix2TextEngine:
         if not isinstance(result, list):
             raise OcrError("Local OCR returned an unexpected result format.")
         return [block for block in result if isinstance(block, Mapping)]
+
+    def _recognize_isolated(self, image_path: Path) -> Sequence[Mapping[str, Any]]:
+        command = [
+            sys.executable,
+            "-m",
+            "larpy.extraction.ocr_worker",
+            str(Path(image_path)),
+        ]
+        environment = os.environ.copy()
+        environment.update(
+            {
+                "OMP_NUM_THREADS": "2",
+                "MKL_NUM_THREADS": "2",
+                "OPENBLAS_NUM_THREADS": "2",
+                "NUMEXPR_NUM_THREADS": "2",
+                "PYTHONUNBUFFERED": "1",
+            }
+        )
+        process: subprocess.Popen[str] | None = None
+        try:
+            process = subprocess.Popen(
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=environment,
+            )
+            with self._process_lock:
+                self._active_process = process
+            try:
+                stdout, stderr = process.communicate(
+                    timeout=_PIX2TEXT_PROCESS_TIMEOUT
+                )
+            except subprocess.TimeoutExpired as exc:
+                self._stop_process(process)
+                raise OcrTimeoutError(
+                    "Local OCR exceeded its 210-second CPU limit. "
+                    "Try a smaller screenshot or run OCR on a clearer crop."
+                ) from exc
+        except OcrError:
+            raise
+        except OSError as exc:
+            raise OcrError(
+                f"Could not start the isolated OCR worker ({type(exc).__name__}): {exc}"
+            ) from exc
+        finally:
+            if process is not None:
+                with self._process_lock:
+                    if self._active_process is process:
+                        self._active_process = None
+
+        if process.returncode == 10:
+            detail = stderr.strip() or "Pix2Text is not installed."
+            raise OcrUnavailableError(f"{detail} {_PIX2TEXT_INSTALL_HINT}")
+        if process.returncode != 0:
+            detail = stderr.strip().splitlines()
+            summary = detail[-1] if detail else f"Worker exited with code {process.returncode}."
+            raise OcrError(f"Local OCR worker failed: {summary}")
+
+        try:
+            raw_blocks = json.loads(stdout)
+        except json.JSONDecodeError as exc:
+            detail = stderr.strip().splitlines()
+            summary = detail[-1] if detail else "The OCR worker returned invalid JSON."
+            raise OcrError(f"Local OCR returned invalid output: {summary}") from exc
+        if isinstance(raw_blocks, Mapping):
+            return [raw_blocks]
+        if not isinstance(raw_blocks, list):
+            raise OcrError("Local OCR returned an unexpected result format.")
+        return [block for block in raw_blocks if isinstance(block, Mapping)]
+
+    @staticmethod
+    def _stop_process(process: subprocess.Popen[str]) -> None:
+        if process.poll() is not None:
+            return
+        process.terminate()
+        try:
+            process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=3)
+
+    def cancel(self) -> None:
+        """Terminate an active isolated OCR process, if one is running."""
+        with self._process_lock:
+            process = self._active_process
+        if process is not None:
+            self._stop_process(process)
 
 
 def ocr_availability() -> tuple[bool, str | None]:
@@ -164,6 +268,12 @@ class OcrService:
         if isinstance(self._engine, Pix2TextEngine):
             return ocr_availability()
         return True, None
+
+    def cancel(self) -> None:
+        """Stop an active engine process where the backend supports cancellation."""
+        cancel = getattr(self._engine, "cancel", None)
+        if callable(cancel):
+            cancel()
 
     async def extract(self, image_path: Path) -> ExtractionOutcome:
         path = Path(image_path)
