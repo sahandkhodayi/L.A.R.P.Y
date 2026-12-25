@@ -235,12 +235,20 @@ class OrbMascot(QWidget):
         self.setMinimumSize(88, 88)
         self.setMaximumSize(112, 112)
         self._phase = 0.0
+        self._state = "idle"
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._advance)
         self._timer.start(45)
 
+    def set_state(self, state: str) -> None:
+        normalized = state if state in {"idle", "thinking", "speaking", "error", "offline"} else "idle"
+        if normalized != self._state:
+            self._state = normalized
+            self.update()
+
     def _advance(self) -> None:
-        self._phase = (self._phase + 1.2) % 360.0
+        speed = 3.8 if self._state == "thinking" else 2.2 if self._state == "speaking" else 0.8
+        self._phase = (self._phase + speed) % 360.0
         self.update()
 
     def paintEvent(self, _event: Any) -> None:  # noqa: N802 - Qt override
@@ -250,9 +258,16 @@ class OrbMascot(QWidget):
         cx, cy = self.width() / 2.0, self.height() / 2.0
         radius = side * 0.36
 
+        accent = {
+            "idle": QColor("#d3ee86"),
+            "thinking": QColor("#e9a777"),
+            "speaking": QColor("#d3ee86"),
+            "error": QColor("#df7777"),
+            "offline": QColor("#84908a"),
+        }[self._state]
         aura = QRadialGradient(cx, cy, radius * 1.55)
-        aura.setColorAt(0.0, QColor(211, 238, 134, 42))
-        aura.setColorAt(0.55, QColor(81, 117, 78, 20))
+        aura.setColorAt(0.0, QColor(accent.red(), accent.green(), accent.blue(), 48))
+        aura.setColorAt(0.55, QColor(accent.red(), accent.green(), accent.blue(), 20))
         aura.setColorAt(1.0, QColor(13, 17, 19, 0))
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(aura)
@@ -264,7 +279,7 @@ class OrbMascot(QWidget):
         painter.save()
         painter.translate(cx, cy)
         painter.rotate(self._phase)
-        painter.setPen(QPen(QColor("#d3ee86"), 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        painter.setPen(QPen(accent, 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         painter.drawArc(QRectF(-radius * 1.3, -radius * 1.3, radius * 2.6, radius * 2.6), 12 * 16, 108 * 16)
         painter.setPen(QPen(QColor("#e9a777"), 1.7, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         painter.drawArc(QRectF(-radius * 1.3, -radius * 1.3, radius * 2.6, radius * 2.6), 198 * 16, 42 * 16)
@@ -278,7 +293,7 @@ class OrbMascot(QWidget):
         painter.setBrush(core_gradient)
         painter.drawEllipse(QRectF(cx - radius * 0.82, cy - radius * 0.82, radius * 1.64, radius * 1.64))
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#d3ee86"))
+        painter.setBrush(accent)
         painter.drawEllipse(QRectF(cx - radius * 0.27, cy - radius * 0.16, radius * 0.54, radius * 0.43))
         painter.setBrush(QColor("#152019"))
         painter.drawEllipse(QRectF(cx - radius * 0.07, cy - radius * 0.11, radius * 0.14, radius * 0.22))
@@ -477,7 +492,8 @@ class CompanionWindow(QMainWindow):
         copy.addWidget(subtitle)
         copy.addStretch(1)
         hero.addLayout(copy, 1)
-        hero.addWidget(OrbMascot())
+        self.mascot = OrbMascot()
+        hero.addWidget(self.mascot)
         layout.addLayout(hero)
 
         reader_tile = QPushButton()
@@ -1093,6 +1109,10 @@ class CompanionWindow(QMainWindow):
         self._run_task("save_reader", lambda: self.runtime.save_extraction(identifier, text))
 
     def _send_reader(self, mode: str) -> None:
+        if mode == "ask" and not self.reader_question.text().strip():
+            self._set_reader_status("Enter a question before choosing Ask")
+            self.reader_question.setFocus()
+            return
         if self._current_extraction_id is None:
             self._set_reader_status("Import or capture a page first")
             return
@@ -1152,6 +1172,17 @@ class CompanionWindow(QMainWindow):
 
     def _set_status(self, status: str) -> None:
         self.status_label.setText(status)
+        normalized = status.lower()
+        if "think" in normalized or "work" in normalized or "send" in normalized:
+            self.mascot.set_state("thinking")
+        elif "error" in normalized or "attention" in normalized:
+            self.mascot.set_state("error")
+        elif "offline" in normalized:
+            self.mascot.set_state("offline")
+        elif "ready" in normalized or "connect" in normalized:
+            self.mascot.set_state("speaking")
+        else:
+            self.mascot.set_state("idle")
 
     def _topbar_mouse_press(self, event: Any) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
