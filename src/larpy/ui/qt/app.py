@@ -701,10 +701,17 @@ class CompanionWindow(QMainWindow):
             self._set_reader_content(extraction)
             if name in ("windows_snip_import", "capture"):
                 self._set_page("chat")
-                self._set_reader_status("Screenshot captured · extracting text locally…")
                 identifier = self._current_extraction_id
-                if identifier is not None:
+                ocr_available = bool(
+                    self._state.get("reader", {}).get("ocr", {}).get("available")
+                )
+                if identifier is not None and ocr_available:
+                    self._set_reader_status("Screenshot captured · extracting text locally…")
                     self._run_task("ocr", lambda: self.runtime.run_ocr(identifier))
+                else:
+                    self._set_reader_status(
+                        "Screenshot captured. OCR is not installed; open Snapshot to review it."
+                    )
             if name == "import":
                 self._set_reader_status("Image loaded · run local OCR")
             elif name in ("capture", "windows_snip_import"):
