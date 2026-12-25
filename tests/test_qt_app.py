@@ -97,8 +97,8 @@ def test_windows_region_script_is_valid_powershell_on_windows() -> None:
     )
     encoded = base64.b64encode(script.encode("utf-8")).decode("ascii")
     command = (
-        "$source = [Text.Encoding]::UTF8.GetString("
-        f"[Convert]::FromBase64String('{encoded}')); "
+        "$source = [System.Text.Encoding]::UTF8.GetString("
+        f"[System.Convert]::FromBase64String('{encoded}')); "
         "$tokens = $null; $parseErrors = $null; "
         "[System.Management.Automation.Language.Parser]::ParseInput("
         "$source, [ref]$tokens, [ref]$parseErrors) | Out-Null; "
