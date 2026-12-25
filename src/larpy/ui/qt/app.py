@@ -319,10 +319,10 @@ $form.Add_MouseMove({
         if ($rect.Width -gt 0 -and $rect.Height -gt 0) {
             $withinY = $eventArgs.Y -ge ($rect.Top - $script:handleRadius) -and $eventArgs.Y -le ($rect.Bottom + $script:handleRadius)
             $withinX = $eventArgs.X -ge ($rect.Left - $script:handleRadius) -and $eventArgs.X -le ($rect.Right + $script:handleRadius)
-            $left = $withinY -and ([Math]::Abs($eventArgs.X - $rect.Left) -le $handleRadius)
-            $right = $withinY -and ([Math]::Abs($eventArgs.X - $rect.Right) -le $handleRadius)
-            $top = $withinX -and ([Math]::Abs($eventArgs.Y - $rect.Top) -le $handleRadius)
-            $bottom = $withinX -and ([Math]::Abs($eventArgs.Y - $rect.Bottom) -le $handleRadius)
+            $left = $withinY -and ([Math]::Abs($eventArgs.X - $rect.Left) -le $script:handleRadius)
+            $right = $withinY -and ([Math]::Abs($eventArgs.X - $rect.Right) -le $script:handleRadius)
+            $top = $withinX -and ([Math]::Abs($eventArgs.Y - $rect.Top) -le $script:handleRadius)
+            $bottom = $withinX -and ([Math]::Abs($eventArgs.Y - $rect.Bottom) -le $script:handleRadius)
             if (($left -and $top) -or ($right -and $bottom)) {
                 $sender.Cursor = [System.Windows.Forms.Cursors]::SizeNWSE
             } elseif (($right -and $top) -or ($left -and $bottom)) {
