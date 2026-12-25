@@ -6,6 +6,8 @@ L.A.R.P.Y. is a **small native desktop study companion** built with PySide6 / Qt
 
 The active product runtime is the existing Python service layer in `src/larpy/`. The Rust/Iced implementation under `crates/` is preserved as a prototype but is **not the current app runtime** and must not be required for launch, development or packaging. The previous PyWebView HTML/JS UI under `src/larpy/ui/desktop/assets/` is legacy and must not be extended or launched.
 
+The main UI is deliberately compact: a plain wordmark/status title bar (new chat, Settings, window controls), a message transcript, and one composer with Snapshot and a small Tools menu. Do not add a bottom tab bar, dashboard, mascot, large hero card, or layered decoration. Explicitly set the chat scroll viewport and transcript background so Qt's platform palette cannot create a white canvas. The empty state should offer a short question and a few practical study starters.
+
 Voice is out of scope until the user explicitly asks for it again.
 
 ## Core workflows
