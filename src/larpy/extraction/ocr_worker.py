@@ -46,9 +46,36 @@ def main(argv: list[str] | None = None) -> int:
     os.environ["NUMEXPR_NUM_THREADS"] = "2"
 
     try:
-        with contextlib.redirect_stdout(sys.stderr):
-            from pix2text import Pix2Text  # type: ignore[import-not-found]
+        import importlib.util
 
+        # Do not classify every ImportError as a missing Pix2Text package:
+        # importing pix2text can fail because one of its own dependencies is
+        # absent or incompatible. Preserve that distinction for the UI.
+        if importlib.util.find_spec("pix2text") is None:
+            print("Pix2Text package is not installed in this Python environment.", file=sys.stderr)
+            return 10
+
+        try:
+            with contextlib.redirect_stdout(sys.stderr):
+                from pix2text import Pix2Text  # type: ignore[import-not-found]
+        except ModuleNotFoundError as exc:
+            print(
+                "Pix2Text is installed, but a runtime dependency is missing: "
+                f"{exc.name or 'unknown module'} ({exc}).",
+                file=sys.stderr,
+            )
+            traceback.print_exc(file=sys.stderr)
+            return 11
+        except ImportError as exc:
+            print(
+                "Pix2Text is installed, but its imports failed: "
+                f"{type(exc).__name__}: {exc}",
+                file=sys.stderr,
+            )
+            traceback.print_exc(file=sys.stderr)
+            return 11
+
+        with contextlib.redirect_stdout(sys.stderr):
             try:
                 import torch
 
@@ -72,12 +99,6 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.write(json.dumps(_jsonable(blocks), ensure_ascii=False))
         sys.stdout.flush()
         return 0
-    except ImportError:
-        print(
-            'Pix2Text is not installed. Install it with: bash scripts/install-ocr-cpu.sh',
-            file=sys.stderr,
-        )
-        return 10
     except Exception as exc:  # noqa: BLE001 - report the subprocess failure to parent
         print(f"{type(exc).__name__}: {exc}", file=sys.stderr)
         traceback.print_exc(file=sys.stderr)
