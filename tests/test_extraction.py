@@ -286,6 +286,7 @@ def test_ocr_worker_reports_missing_torch_dependency(
     from types import ModuleType
 
     pix2text_module = ModuleType("pix2text")
+    pix2text_module.Pix2Text = object
     monkeypatch.setitem(sys.modules, "pix2text", pix2text_module)
     monkeypatch.setattr("importlib.util.find_spec", lambda _name: object())
     original_import = builtins.__import__
@@ -301,8 +302,7 @@ def test_ocr_worker_reports_missing_torch_dependency(
     error = capsys.readouterr().err
 
     assert result == 11
-    assert "runtime dependency is missing" not in error
-    assert "runtime dependency is missing" not in error.lower()
+    assert "runtime dependency is missing" in error.lower()
     assert "torch" in error.lower()
 
 
