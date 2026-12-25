@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Install L.A.R.P.Y.'s optional Pix2Text OCR stack with CPU-only PyTorch.
+# Run inside the project's activated virtual environment:
+#   bash scripts/install-ocr-cpu.sh
+set -euo pipefail
+
+PYTHON_BIN="${PYTHON:-python}"
+
+"${PYTHON_BIN}" -m pip install --upgrade pip
+
+# PyPI's Linux torch wheels may bundle CUDA/NVIDIA runtime libraries.
+# Install the official CPU wheels first; the subsequent Pix2Text install
+# reuses these already-satisfied torch dependencies.
+"${PYTHON_BIN}" -m pip install \
+  --index-url https://download.pytorch.org/whl/cpu \
+  torch torchvision
+
+"${PYTHON_BIN}" -m pip install -e ".[ocr]"
+
+"${PYTHON_BIN}" - <<'PY'
+import torch
+
+print(f"PyTorch: {torch.__version__}")
+print(f"CUDA build: {torch.version.cuda}")
+print(f"CUDA available: {torch.cuda.is_available()}")
+
+if torch.version.cuda is not None:
+    raise SystemExit(
+        "A CUDA-enabled PyTorch build was installed. "
+        "Re-run scripts/install-ocr-cpu.sh in a clean virtual environment."
+    )
+print("CPU-only PyTorch confirmed.")
+PY
