@@ -217,15 +217,13 @@ $startupDeadline = $startedAt.AddSeconds(15)
 $deadline = $startedAt.AddSeconds(120)
 $hostSeen = $false
 $hostClosedAt = $null
-$clipboardChanged = $false
 $clipboardChangedAt = $null
 
 while ([DateTime]::UtcNow -lt $deadline) {
-    Start-Sleep -Milliseconds 180
+    Start-Sleep -Milliseconds 100
 
     $current = [LarpyClipboardSequence]::GetClipboardSequenceNumber()
     if ($current -ne $before) {
-        $clipboardChanged = $true
         if ($null -eq $clipboardChangedAt) {
             $clipboardChangedAt = [DateTime]::UtcNow
         }
@@ -256,7 +254,7 @@ while ([DateTime]::UtcNow -lt $deadline) {
     } elseif ($hostSeen) {
         if ($null -eq $hostClosedAt) {
             $hostClosedAt = [DateTime]::UtcNow
-        } elseif ([DateTime]::UtcNow -gt $hostClosedAt.AddSeconds(10)) {
+        } elseif ([DateTime]::UtcNow -gt $hostClosedAt.AddSeconds(1.5)) {
             # Windows closed the selector without placing an image on the clipboard.
             [Console]::WriteLine('CANCELLED')
             exit 0
@@ -920,6 +918,7 @@ class CompanionWindow(QMainWindow):
         if self._closing:
             return
         if name == "bootstrap":
+            self._ocr_install_in_progress = False
             self._apply_state(result)
             startup_error = result.get("startup_error")
             ocr_state = result.get("reader", {}).get("ocr", {})
@@ -940,8 +939,10 @@ class CompanionWindow(QMainWindow):
             else:
                 self._set_status("READY")
         elif name == "install_ocr":
-            self._ocr_install_in_progress = False
-            self.reader_feedback.setText("CPU OCR installed · checking the environment…")
+            # Keep install actions disabled until bootstrap verifies Pix2Text in
+            # this interpreter; otherwise users can accidentally start two installs.
+            self._ocr_install_in_progress = True
+            self.reader_feedback.setText("CPU OCR installed · verifying this environment…")
             self._set_status("CHECKING OCR")
             self._configure_ocr_action_buttons()
             self._run_task("bootstrap", self.runtime.bootstrap)
@@ -1128,6 +1129,8 @@ class CompanionWindow(QMainWindow):
             self._set_status("SNAPSHOT FAILED")
             self.chat_page_add_bubble("assistant", f"Snapshot failed: {message}")
         elif name == "bootstrap":
+            self._ocr_install_in_progress = False
+            self._configure_ocr_action_buttons()
             QMessageBox.critical(self, "L.A.R.P.Y. could not start", message)
         else:
             self.reader_feedback.setText(message)
