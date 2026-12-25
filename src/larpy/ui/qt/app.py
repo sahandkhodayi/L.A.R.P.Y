@@ -1513,6 +1513,7 @@ class CompanionWindow(QMainWindow):
             return
         self._ocr_in_progress = True
         self._ocr_cancel_requested = False
+        self._set_page("chat")
         self.ocr_button.setEnabled(False)
         self.ocr_cancel_button.setVisible(True)
         if self._snapshot_read_button is not None:
@@ -1623,7 +1624,7 @@ class CompanionWindow(QMainWindow):
         self.status_label.setText(compact)
         if "error" in normalized or "attention" in normalized or "storage" in normalized:
             self.status_label.setStyleSheet("color:#e59aaa;font-size:10px;font-weight:800;")
-        elif "think" in normalized or "work" in normalized or "send" in normalized:
+        elif "think" in normalized or "work" in normalized or "send" in normalized or "read" in normalized:
             self.status_label.setStyleSheet("color:#c5b2e8;font-size:10px;font-weight:800;")
         else:
             self.status_label.setStyleSheet("color:#9289a3;font-size:10px;font-weight:750;")
