@@ -880,12 +880,14 @@ class CompanionWindow(QMainWindow):
             self.chat_messages_layout.addStretch(1)
             return
 
+        # Keep a trailing stretch in place before inserting so messages append
+        # in chronological order and live stream bubbles can be inserted above it.
+        self.chat_messages_layout.addStretch(1)
         for message in visible_messages:
             self.chat_page_add_bubble(
                 str(message.get("role", "assistant")),
                 str(message.get("content", "")),
             )
-        self.chat_messages_layout.addStretch(1)
         self._scroll_chat_to_bottom()
 
     def chat_page_clear(self) -> None:
