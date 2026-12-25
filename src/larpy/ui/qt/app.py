@@ -1097,9 +1097,6 @@ class CompanionWindow(QMainWindow):
             self._ocr_cancel_requested = False
             self.ocr_cancel_button.setVisible(False)
             self._configure_ocr_action_buttons()
-            if self._snapshot_read_button is not None:
-                self._snapshot_read_button.setEnabled(True)
-                self._snapshot_read_button.setText("Read text")
             if was_cancelled:
                 self._set_status("READING STOPPED")
                 self._set_reader_status("Local reading cancelled.")
