@@ -560,7 +560,7 @@ class CompanionWindow(QMainWindow):
         layout.setContentsMargins(5, 8, 5, 3)
         layout.setSpacing(13)
         header = QHBoxLayout()
-        back = QPushButton("‹  DESK")
+        back = QPushButton("‹  Chat")
         back.setObjectName("quiet")
         back.clicked.connect(lambda: self._set_page("chat"))
         title = QLabel("Settings")
