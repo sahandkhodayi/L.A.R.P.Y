@@ -817,7 +817,9 @@ class CompanionWindow(QMainWindow):
                 lambda: self.runtime.import_image_path(image_path),
             )
         elif name in ("import", "capture", "windows_snip_import", "ocr", "save_reader"):
-            if name in ("capture", "windows_snip_import"):
+            if name == "capture" or (
+                name == "windows_snip_import" and self._capture_geometry is not None
+            ):
                 self._restore_after_capture()
             if result.get("cancelled"):
                 self._set_reader_status("Capture cancelled")
@@ -928,7 +930,9 @@ class CompanionWindow(QMainWindow):
                 "assistant", f"Screenshot captured, but local reading failed: {message}"
             )
         elif name in ("import", "capture", "windows_snip_import"):
-            if name in ("capture", "windows_snip_import"):
+            if name == "capture" or (
+                name == "windows_snip_import" and self._capture_geometry is not None
+            ):
                 self._restore_after_capture()
             self._set_reader_status(message)
         elif name == "wsl_snip_capture":
