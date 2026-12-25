@@ -224,6 +224,7 @@ class FunctionWorker(QRunnable):
 
 class UiSignals(QObject):
     backend_event = Signal(dict)
+    worker_finished = Signal(int)
 
 
 class OrbMascot(QWidget):
@@ -346,7 +347,7 @@ class CompanionWindow(QMainWindow):
         self.runtime.set_emit(self.signals.backend_event.emit)
         self.signals.backend_event.connect(self._on_backend_event)
         self.pool = QThreadPool.globalInstance()
-        self._workers: set[FunctionWorker] = set()
+        self._workers: dict[int, FunctionWorker] = {}
         self._drag_offset: QPoint | None = None
         self._streaming = False
         self._stream_text = ""
@@ -779,12 +780,16 @@ class CompanionWindow(QMainWindow):
         worker = FunctionWorker(name, function)
         worker.signals.succeeded.connect(self._task_succeeded)
         worker.signals.failed.connect(self._task_failed)
-        worker.signals.finished.connect(self._task_finished)
-        self._workers.add(worker)
+        worker_key = id(worker)
+        worker.signals.finished.connect(
+            lambda _name, key=worker_key: self.signals.worker_finished.emit(key)
+        )
+        self.signals.worker_finished.connect(self._task_finished)
+        self._workers[worker_key] = worker
         self.pool.start(worker)
 
-    def _task_finished(self, _name: str) -> None:
-        self._workers = {worker for worker in self._workers if worker.isAutoDelete() is False}
+    def _task_finished(self, worker_key: int) -> None:
+        self._workers.pop(worker_key, None)
 
     def _task_succeeded(self, name: str, result: Any) -> None:
         if name == "bootstrap":
