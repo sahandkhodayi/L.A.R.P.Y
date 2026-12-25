@@ -17,6 +17,7 @@ from typing import Any, Callable
 
 from larpy import __version__
 from larpy.capture import CaptureStore, create_capture_manager
+from larpy.capture.wsl import detect_wsl_environment
 from larpy.config import Settings, load_env_file
 from larpy.conversation.service import ConversationService
 from larpy.errors import ConfigError, LarpyError
@@ -26,7 +27,7 @@ from larpy.reader import ReaderService
 from larpy.storage.sqlite import SQLiteConversationStore
 from larpy.ui.desktop.controller import DesktopRuntime, RuntimeInfo
 
-from PySide6.QtCore import QPoint, QRunnable, Qt, QThreadPool, QTimer, Signal, QObject
+from PySide6.QtCore import QBuffer, QIODevice, QPoint, QRunnable, Qt, QThreadPool, QTimer, Signal, QObject
 from PySide6.QtGui import QIcon, QPixmap, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
@@ -314,6 +315,9 @@ class CompanionWindow(QMainWindow):
         self._current_image_data: str | None = None
         self._state: dict[str, Any] = {}
         self._empty_state: QFrame | None = None
+        self._snip_timer: QTimer | None = None
+        self._snip_clipboard_sequence = 0
+        self._snip_wait_ticks = 0
 
         self.setWindowTitle("L.A.R.P.Y.")
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
@@ -434,10 +438,10 @@ class CompanionWindow(QMainWindow):
         composer_layout.addWidget(self.composer)
 
         controls = QHBoxLayout()
-        snapshot_button = QPushButton("▣  Snapshot")
-        snapshot_button.setObjectName("quiet")
-        snapshot_button.setToolTip("Capture a screen region or import a page")
-        snapshot_button.clicked.connect(lambda: self._set_page("reader"))
+        self.snapshot_button = QPushButton("▣  Snapshot")
+        self.snapshot_button.setObjectName("quiet")
+        self.snapshot_button.setToolTip("Take a screenshot of a region of your screen")
+        self.snapshot_button.clicked.connect(self._capture_screen)
 
         tools_menu = QMenu(self)
         study_actions = (
@@ -462,7 +466,7 @@ class CompanionWindow(QMainWindow):
         self.chat_stop_button = QPushButton("Stop")
         self.chat_stop_button.setVisible(False)
         self.chat_stop_button.clicked.connect(self._cancel_chat)
-        controls.addWidget(snapshot_button)
+        controls.addWidget(self.snapshot_button)
         controls.addWidget(tools_button)
         controls.addStretch(1)
         controls.addWidget(self.chat_stop_button)
@@ -494,7 +498,7 @@ class CompanionWindow(QMainWindow):
         open_button = QPushButton("＋  Import")
         open_button.clicked.connect(self._import_image)
         self.capture_button = QPushButton("▣  Capture screen")
-        self.capture_button.setToolTip("Windows: select a screen region. WSLg cannot capture Windows-host apps.")
+        self.capture_button.setToolTip("Open the screen region selector")
         self.capture_button.clicked.connect(self._capture_screen)
         image_actions.addWidget(open_button)
         image_actions.addWidget(self.capture_button)
@@ -673,8 +677,8 @@ class CompanionWindow(QMainWindow):
                 self.connection_feedback.setText(startup_error)
             else:
                 self._set_status("READY")
-        elif name in ("import", "capture", "ocr", "save_reader"):
-            if name == "capture":
+        elif name in ("import", "capture", "windows_snip_import", "ocr", "save_reader"):
+            if name in ("capture", "windows_snip_import"):
                 self._restore_after_capture()
             if result.get("cancelled"):
                 self._set_reader_status("Capture cancelled")
@@ -683,8 +687,8 @@ class CompanionWindow(QMainWindow):
             self._set_reader_content(extraction)
             if name == "import":
                 self._set_reader_status("Image loaded · run local OCR")
-            elif name == "capture":
-                self._set_reader_status("Capture ready · run local OCR")
+            elif name in ("capture", "windows_snip_import"):
+                self._set_reader_status("Snapshot ready · run local OCR or edit the extracted text")
             elif name == "ocr":
                 self.ocr_button.setEnabled(True)
                 self._set_reader_status("OCR complete · review the extracted text")
@@ -733,8 +737,8 @@ class CompanionWindow(QMainWindow):
         elif name == "ocr":
             self.ocr_button.setEnabled(True)
             self._set_reader_status(message)
-        elif name in ("import", "capture"):
-            if name == "capture":
+        elif name in ("import", "capture", "windows_snip_import"):
+            if name in ("capture", "windows_snip_import"):
                 self._restore_after_capture()
             self._set_reader_status(message)
         elif name == "bootstrap":
@@ -959,16 +963,125 @@ class CompanionWindow(QMainWindow):
             self._run_task("import", lambda: self.runtime.import_image_path(path))
 
     def _capture_screen(self) -> None:
-        self._set_reader_status("Preparing a clean screen capture…")
+        """Open the platform's native region selector from either Chat or Snapshot."""
+        self._set_page("reader")
+        self._set_reader_status("Choose a screen region. Press Esc to cancel.")
+        self.snapshot_button.setEnabled(False)
+        self.capture_button.setEnabled(False)
+
+        if sys.platform == "win32":
+            self.hide()
+            QTimer.singleShot(250, self._begin_windows_snip)
+            return
+
+        is_wsl, _wslg = detect_wsl_environment(os.environ)
+        if is_wsl:
+            self.snapshot_button.setEnabled(True)
+            self.capture_button.setEnabled(True)
+            QMessageBox.information(
+                self,
+                "Windows screen capture",
+                "This L.A.R.P.Y. session is running inside WSL. WSLg cannot capture "
+                "Windows desktop apps. Run L.A.R.P.Y. natively on Windows to use "
+                "the Windows Snipping Tool, or use Import to open a screenshot.",
+            )
+            self._set_reader_status("For Windows desktop capture, run the native Windows app.")
+            return
+
         self.hide()
         QTimer.singleShot(
-            240,
+            250,
             lambda: self._run_task(
                 "capture", lambda: self.runtime.capture_page(prefer_region=True)
             ),
         )
 
+    def _begin_windows_snip(self) -> None:
+        """Invoke Win+Shift+S and wait for the selected image on the system clipboard."""
+        try:
+            import ctypes
+
+            user32 = ctypes.windll.user32
+            self._snip_clipboard_sequence = int(user32.GetClipboardSequenceNumber())
+            self._snip_wait_ticks = 0
+
+            # keybd_event keeps the implementation dependency-free and invokes the
+            # same system region snipper users get from the Windows keyboard shortcut.
+            key_down = 0
+            key_up = 0x0002
+            vk_lwin, vk_shift, vk_s = 0x5B, 0x10, 0x53
+            user32.keybd_event(vk_lwin, 0, key_down, 0)
+            user32.keybd_event(vk_shift, 0, key_down, 0)
+            user32.keybd_event(vk_s, 0, key_down, 0)
+            user32.keybd_event(vk_s, 0, key_up, 0)
+            user32.keybd_event(vk_shift, 0, key_up, 0)
+            user32.keybd_event(vk_lwin, 0, key_up, 0)
+
+            self._snip_timer = QTimer(self)
+            self._snip_timer.setInterval(200)
+            self._snip_timer.timeout.connect(self._poll_windows_snip_clipboard)
+            self._snip_timer.start()
+        except Exception as exc:  # noqa: BLE001 - restore the window on platform errors
+            self._restore_after_capture()
+            QMessageBox.warning(
+                self,
+                "Could not start Windows Snipping Tool",
+                f"{type(exc).__name__}: {exc}",
+            )
+
+    def _poll_windows_snip_clipboard(self) -> None:
+        """Import only a new clipboard image produced after this snip was requested."""
+        self._snip_wait_ticks += 1
+        try:
+            import ctypes
+
+            sequence = int(ctypes.windll.user32.GetClipboardSequenceNumber())
+        except Exception as exc:  # noqa: BLE001
+            self._finish_windows_snip()
+            self._set_reader_status(f"Could not read the Windows clipboard: {exc}")
+            return
+
+        if sequence != self._snip_clipboard_sequence:
+            self._snip_clipboard_sequence = sequence
+            clipboard_image = QApplication.clipboard().image()
+            if not clipboard_image.isNull():
+                buffer = QBuffer()
+                if not buffer.open(QIODevice.OpenModeFlag.WriteOnly):
+                    self._finish_windows_snip()
+                    self._set_reader_status("Could not read the selected screenshot.")
+                    return
+                saved = clipboard_image.save(buffer, "PNG")
+                image_bytes = bytes(buffer.data())
+                buffer.close()
+                if not saved or not image_bytes:
+                    self._finish_windows_snip()
+                    self._set_reader_status("Windows did not provide a usable screenshot.")
+                    return
+
+                data_url = "data:image/png;base64," + base64.b64encode(image_bytes).decode("ascii")
+                self._finish_windows_snip()
+                self._run_task(
+                    "windows_snip_import",
+                    lambda: self.runtime.import_image_data_url(
+                        data_url, "windows-snapshot.png", "clipboard"
+                    ),
+                )
+                return
+
+        if self._snip_wait_ticks >= 450:
+            self._finish_windows_snip()
+            self._set_reader_status("No screenshot received. Press Snapshot and try again.")
+
+    def _finish_windows_snip(self) -> None:
+        if self._snip_timer is not None:
+            self._snip_timer.stop()
+            self._snip_timer.deleteLater()
+            self._snip_timer = None
+        self._restore_after_capture()
+
     def _restore_after_capture(self) -> None:
+        self.snapshot_button.setEnabled(True)
+        self.capture_button.setEnabled(True)
         self.show()
         self.raise_()
         self.activateWindow()
