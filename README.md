@@ -32,7 +32,7 @@ python -m larpy
 
 On first launch, paste your TokenRouter API key. For a terminal-only environment, run `python -m larpy --tui`.
 
-On Windows and WSLg, the Chat Snapshot button hides L.A.R.P.Y. and opens a full-desktop Windows selection overlay through one PowerShell process running off the Qt GUI thread. Drag to select, drag inside the selection to move it, drag an edge or corner to resize it, press **Enter** to capture, or **Esc** to cancel and restore L.A.R.P.Y. The crop is imported locally and shown as a chat attachment. OCR is never started automatically: choose **Read text** on the attachment when needed. Pix2Text runs in a separate, CPU-limited, killable process; use **Cancel read** to stop it. Only extracted text is included with your next chat message; the screenshot itself is not uploaded.
+On Windows and WSLg, the Chat Snapshot button hides L.A.R.P.Y. and invokes the **native Windows screen-clipping selector** through a PowerShell STA worker. The app does not draw its own full-screen overlay or dim the desktop. Windows handles region selection; press **Esc** to cancel. The selected crop is copied locally, L.A.R.P.Y. returns immediately, and image import finishes in the background. The attachment offers **Read text** when OCR is installed, or **Install OCR (CPU)** when it is missing. That installer targets the exact Python interpreter running L.A.R.P.Y. Pix2Text inference runs in a separate, CPU-limited, killable process; use **Cancel read** to stop it. Only extracted text is included with your next chat message; the screenshot itself is not uploaded.
 
 ## API configuration
 
