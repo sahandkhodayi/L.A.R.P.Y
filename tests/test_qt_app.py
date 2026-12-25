@@ -62,6 +62,11 @@ def test_wsl_snapshot_capture_uses_adjustable_full_desktop_overlay(
             assert "Keys]::Enter" in script
             assert "Keys]::Escape" in script
             assert "CopyFromScreen" in script
+            assert "TransparencyKey" in script
+            assert "$form.Opacity = 1.0" in script
+            assert "FromArgb(18, 15, 24)" not in script
+            assert "$graphics.FillRectangle($selectionBrush, $rect)" not in script
+            assert "DRAG TO SELECT" in script
             return qt_app.subprocess.CompletedProcess(
                 command, 0, stdout=windows_path + "\n", stderr=""
             )
@@ -121,6 +126,37 @@ def test_windows_region_script_is_valid_powershell_on_windows() -> None:
         check=False,
     )
     assert result.returncode == 0, result.stderr or result.stdout
+
+
+
+def test_cpu_ocr_installer_targets_the_interpreter_running_larpy(
+    monkeypatch,
+) -> None:
+    if qt_app.os.name != "posix":
+        return
+
+    expected_python = "/tmp/larpy-venv/bin/python"
+    calls: list[tuple[list[str], dict[str, object]]] = []
+
+    monkeypatch.setattr(qt_app.sys, "executable", expected_python)
+
+    def fake_run(command, **kwargs):
+        calls.append((command, kwargs))
+        return qt_app.subprocess.CompletedProcess(
+            command, 0, stdout="CPU-only PyTorch confirmed.\\n", stderr=""
+        )
+
+    monkeypatch.setattr(qt_app.subprocess, "run", fake_run)
+
+    result = qt_app._install_ocr_cpu()
+
+    assert result["python"] == expected_python
+    assert len(calls) == 1
+    command, kwargs = calls[0]
+    assert command[0] == "bash"
+    assert command[-1].endswith("scripts/install-ocr-cpu.sh")
+    assert kwargs["env"]["PYTHON"] == expected_python
+    assert kwargs["cwd"].name == "L.A.R.P.Y"
 
 
 def test_native_windows_snapshot_keeps_the_windows_image_path(monkeypatch) -> None:
