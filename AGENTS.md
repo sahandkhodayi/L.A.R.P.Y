@@ -27,7 +27,7 @@ L.A.R.P.Y. is a **native desktop AI companion**, not a website or a chatbot temp
 - Capture is explicit and one-shot. Never capture continuously or in the background.
 - A capture/import must be previewed locally. Sending content to the provider is a separate, explicit action.
 - The default flow sends only reviewed extracted text/LaTeX. Images stay on-device.
-- Pix2Text is an optional CPU OCR extra installed by maintainers/developers with `python -m pip install -e ".[ocr]"`. It may download model weights at first use. The base portable Windows app currently does **not** bundle the Pix2Text ML stack; clearly show an unavailable state rather than pretending OCR ran.
+- Pix2Text is an optional CPU OCR extra. Install it only through `bash scripts/install-ocr-cpu.sh`, which installs CPU-only PyTorch from the official CPU wheel index before `.[ocr]` and verifies no CUDA build is present. Do not instruct users to install `.[ocr]` directly: PyPI's Linux PyTorch wheels may bundle CUDA/NVIDIA libraries. Pix2Text may download model weights at first use. The base portable Windows app currently does **not** bundle the Pix2Text ML stack; clearly show an unavailable state rather than pretending OCR ran.
 - WSLg can display the app but cannot capture arbitrary Windows-host application windows. Offer image import as the WSLg path. Native Windows capture uses the Windows capture adapter.
 
 ## Runtime and distribution
