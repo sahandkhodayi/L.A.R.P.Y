@@ -201,6 +201,9 @@ def _build_runtime(settings: Settings) -> DesktopRuntime:
 class WorkerSignals(QObject):
     succeeded = Signal(str, object)
     failed = Signal(str, str)
+    finished = Signal(str)
+
+
 
 
 class FunctionWorker(QRunnable):
@@ -215,6 +218,8 @@ class FunctionWorker(QRunnable):
             self.signals.succeeded.emit(self.name, self.function())
         except Exception as exc:  # noqa: BLE001 - surfaced safely in the UI
             self.signals.failed.emit(self.name, str(exc))
+        finally:
+            self.signals.finished.emit(self.name)
 
 
 class UiSignals(QObject):
@@ -341,6 +346,7 @@ class CompanionWindow(QMainWindow):
         self.runtime.set_emit(self.signals.backend_event.emit)
         self.signals.backend_event.connect(self._on_backend_event)
         self.pool = QThreadPool.globalInstance()
+        self._workers: set[FunctionWorker] = set()
         self._drag_offset: QPoint | None = None
         self._streaming = False
         self._stream_text = ""
@@ -773,7 +779,12 @@ class CompanionWindow(QMainWindow):
         worker = FunctionWorker(name, function)
         worker.signals.succeeded.connect(self._task_succeeded)
         worker.signals.failed.connect(self._task_failed)
+        worker.signals.finished.connect(self._task_finished)
+        self._workers.add(worker)
         self.pool.start(worker)
+
+    def _task_finished(self, _name: str) -> None:
+        self._workers = {worker for worker in self._workers if worker.isAutoDelete() is False}
 
     def _task_succeeded(self, name: str, result: Any) -> None:
         if name == "bootstrap":
