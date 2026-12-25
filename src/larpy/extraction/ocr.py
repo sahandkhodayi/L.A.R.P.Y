@@ -10,6 +10,7 @@ cached locally (which requires network access but does not upload the image).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import importlib.util
 import json
 import os
@@ -251,8 +252,11 @@ class Pix2TextEngine:
         with self._process_lock:
             self._cancel_requested.set()
             process = self._active_process
-        if process is not None:
-            self._stop_process(process)
+        if process is not None and process.poll() is None:
+            # Do not block the Qt thread waiting for model teardown.
+            # The worker's communicate() call reaps the killed child.
+            with contextlib.suppress(OSError):
+                process.kill()
 
 
 def ocr_availability() -> tuple[bool, str | None]:
