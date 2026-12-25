@@ -33,7 +33,7 @@ def test_powershell_lookup_explains_how_to_enable_wsl_interop(monkeypatch) -> No
 
 
 def test_wsl_snapshot_capture_waits_in_one_sta_powershell_process(
-    tmp_path: Path, monkeypatch
+    monkeypatch
 ) -> None:
     windows_path = r"C:\Users\pc\AppData\Local\Temp\larpy-snapshot-test.png"
     linux_path = "/mnt/c/Users/pc/AppData/Local/Temp/larpy-snapshot-test.png"
