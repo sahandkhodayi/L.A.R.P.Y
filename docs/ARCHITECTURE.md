@@ -64,7 +64,7 @@ Reader flow:
 
 The `ReaderService` and storage schema are reused; image bytes are not sent by the default route. OCR is optional because the Pix2Text/PyTorch stack is much larger than the normal app. The base Windows portable artifact currently does not bundle these ML dependencies. The interface must tell users that OCR is unavailable rather than pretend it ran.
 
-WSLg cannot capture Windows-host windows directly. The Qt Snapshot action launches the Windows Snipping Tool via PowerShell, detects the Windows clipboard sequence change, exports the selected crop to a temporary PNG, converts its path with `wslpath`, and imports it locally. Native Windows invokes Win+Shift+S directly. If Pix2Text is installed, OCR runs locally and extracted text is attached to the next chat message; the screenshot itself is never sent to the text-only provider.
+WSLg cannot capture Windows-host windows directly. The Qt Snapshot action launches the Windows Snipping Tool via a single PowerShell STA process running in a Qt worker thread. That process waits for a new clipboard image, exports the selected crop to a unique temporary PNG, converts its path with `wslpath`, and imports it locally. The Qt GUI thread is never blocked by clipboard polling. The window's geometry is saved before hiding and reapplied after remapping to prevent WSLg from re-centering it. Native Windows invokes Win+Shift+S directly. Captured crops appear as local image attachments in Chat. If Pix2Text is installed, OCR runs locally and the extracted text is included with the next user message; the screenshot itself is never sent to the text-only provider.
 
 ## Configuration and storage
 
