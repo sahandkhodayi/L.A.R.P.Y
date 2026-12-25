@@ -965,7 +965,9 @@ class CompanionWindow(QMainWindow):
                 self._set_reader_status("Snapshot cancelled. Nothing was saved.")
                 return
             image_path = str(result)
-            self._restore_after_capture()
+            # Restore the window now, but keep Snapshot disabled until the
+            # background import finishes so two captures cannot race each other.
+            self._restore_after_capture(reenable_actions=False)
             self._set_status("IMPORTING SNAPSHOT")
             self._set_reader_status("Screenshot captured · adding it to Chat…")
             self._run_task(
@@ -973,6 +975,9 @@ class CompanionWindow(QMainWindow):
                 lambda: self.runtime.import_image_path(image_path),
             )
         elif name in ("import", "capture", "windows_snip_import", "ocr", "save_reader"):
+            if name == "windows_snip_import":
+                self.snapshot_button.setEnabled(True)
+                self.capture_button.setEnabled(True)
             if name == "capture" or (
                 name == "windows_snip_import" and self._capture_geometry is not None
             ):
@@ -1128,6 +1133,8 @@ class CompanionWindow(QMainWindow):
                     "assistant", f"Screenshot captured, but local reading failed: {message}"
                 )
         elif name == "windows_snip_import":
+            self.snapshot_button.setEnabled(True)
+            self.capture_button.setEnabled(True)
             if not self.isVisible():
                 self._restore_after_capture()
             self._set_status("SNAPSHOT FAILED")
@@ -1523,11 +1530,12 @@ class CompanionWindow(QMainWindow):
             lambda: _capture_windows_region_path(convert_to_wsl=is_wsl),
         )
 
-    def _restore_after_capture(self) -> None:
+    def _restore_after_capture(self, *, reenable_actions: bool = True) -> None:
         self._drag_offset = None
         self._capture_restore_pending = False
-        self.snapshot_button.setEnabled(True)
-        self.capture_button.setEnabled(True)
+        if reenable_actions:
+            self.snapshot_button.setEnabled(True)
+            self.capture_button.setEnabled(True)
         saved_geometry = self._capture_geometry
         self.setWindowState(Qt.WindowState.WindowNoState)
         self.showNormal()
