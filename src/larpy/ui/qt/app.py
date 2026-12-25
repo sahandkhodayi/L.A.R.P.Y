@@ -252,9 +252,9 @@ class FunctionWorker(QRunnable):
 
 class UiSignals(QObject):
     backend_event = Signal(dict)
-    # Worker keys use id(worker), which is a pointer-sized Python integer.
-    # Signal(int) maps to a 32-bit C++ int on this binding and can overflow.
-    worker_finished = Signal(object)
+    # Use string tokens for worker lifetime tracking; never route pointer-sized
+    # Python IDs through Qt's fixed-width integer signal conversions.
+    worker_finished = Signal(str)
 
 
 class OrbMascot(QWidget):
@@ -393,7 +393,8 @@ class CompanionWindow(QMainWindow):
         self.signals.backend_event.connect(self._on_backend_event)
         self.signals.worker_finished.connect(self._task_finished)
         self.pool = QThreadPool.globalInstance()
-        self._workers: dict[int, FunctionWorker] = {}
+        self._workers: dict[str, FunctionWorker] = {}
+        self._worker_sequence = 0
         self._drag_offset: QPoint | None = None
         self._streaming = False
         self._stream_text = ""
@@ -827,14 +828,15 @@ class CompanionWindow(QMainWindow):
         worker = FunctionWorker(name, function)
         worker.signals.succeeded.connect(self._task_succeeded)
         worker.signals.failed.connect(self._task_failed)
-        worker_key = id(worker)
+        self._worker_sequence += 1
+        worker_key = str(self._worker_sequence)
         worker.signals.finished.connect(
             lambda _name, key=worker_key: self.signals.worker_finished.emit(key)
         )
         self._workers[worker_key] = worker
         self.pool.start(worker)
 
-    def _task_finished(self, worker_key: int) -> None:
+    def _task_finished(self, worker_key: str) -> None:
         self._workers.pop(worker_key, None)
 
     def _task_succeeded(self, name: str, result: Any) -> None:
