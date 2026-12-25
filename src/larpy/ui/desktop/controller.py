@@ -187,13 +187,18 @@ class DesktopRuntime:
                     self._close_store()
             with contextlib.suppress(Exception):
                 loop.run_until_complete(loop.shutdown_asyncgens())
+            # OCR workers are bounded/cancellable child processes on Linux.
+            # Drain asyncio's default executor before closing the loop so a
+            # cancelled to_thread future cannot call back into a closed loop.
+            with contextlib.suppress(Exception):
+                loop.run_until_complete(loop.shutdown_default_executor())
             loop.close()
 
     async def _shutdown_async(self) -> None:
         task = self._active_task
         if task is not None and not task.done():
             task.cancel()
-            with contextlib.suppress(Exception):
+            with contextlib.suppress(asyncio.CancelledError, Exception):
                 await task
         self._active_task = None
         reader = self._reader
@@ -524,7 +529,14 @@ class DesktopRuntime:
         return self._reader_result(extraction=extraction)
 
     def run_ocr(self, extraction_id: Any) -> dict[str, Any]:
-        return self._call(self._run_ocr(extraction_id), timeout=600.0)
+        return self._call(self._run_ocr(extraction_id), timeout=300.0)
+
+    def cancel_ocr(self) -> dict[str, bool]:
+        """Terminate an active local OCR subprocess without blocking the UI loop."""
+        reader = self._reader
+        if reader is not None:
+            reader.cancel_ocr()
+        return {"cancelled": True}
 
     async def _run_ocr(self, extraction_id: Any) -> dict[str, Any]:
         reader = self._require_reader()
