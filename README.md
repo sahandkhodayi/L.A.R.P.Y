@@ -32,7 +32,7 @@ python -m larpy
 
 On first launch, paste your TokenRouter API key. For a terminal-only environment, run `python -m larpy --tui`.
 
-WSLg cannot capture Windows-host windows directly. The Chat Snapshot button now bridges to the Windows Snipping Tool through PowerShell, waits for the selected crop on the Windows clipboard, imports it locally, and runs Pix2Text OCR when installed. Only extracted text is included with your next chat message; the screenshot itself is not uploaded.
+WSLg cannot capture Windows-host windows directly. The Chat Snapshot button bridges to the Windows Snipping Tool through one PowerShell process running off the Qt GUI thread, imports the selected crop locally, and shows it as a chat attachment. OCR is never started automatically: choose **Read text** on the attachment when needed. Pix2Text runs in a separate, CPU-limited, killable process; use **Cancel read** to stop it. Only extracted text is included with your next chat message; the screenshot itself is not uploaded.
 
 ## API configuration
 
@@ -45,7 +45,7 @@ Default provider settings:
 | Model | `deepseek/deepseek-v4.1-flash-1214-free` |
 | Inference | Cloud API; no local LLM or GPU required |
 
-The model route is treated as **text-only**. L.A.R.P.Y. does not upload screenshots to it or claim image understanding. The Reader flow is explicit: capture/import → local preview → local OCR or manual correction → explicit Send. Only reviewed extracted text/LaTeX is sent to the text API.
+The model route is treated as **text-only**. L.A.R.P.Y. does not upload screenshots to it or claim image understanding. The Snapshot flow is explicit: capture/import → local chat attachment → optional **Read text** action → review extracted Markdown/LaTeX → send a question. Only extracted text is sent to the text API.
 
 Configure the app with:
 
@@ -62,7 +62,7 @@ A root `.env` is supported for development. The first-run dialog saves the key t
 
 Snapshot supports local image import, preview, capture through the platform backend, an editable Markdown/LaTeX text area, local page saving and study actions: Explain, Math Tutor, Solve, Notes, Quiz and Ask.
 
-The OCR engine is **Pix2Text**, CPU-only and optional. **Do not install `.[ocr]` directly on Linux before installing CPU PyTorch.** Recent PyTorch Linux wheels on the default PyPI index can bundle CUDA 13 and NVIDIA libraries, which are unnecessary for this CPU OCR workflow.
+The OCR engine is **Pix2Text**, CPU-only and optional. OCR is not run during capture: a screenshot appears in Chat immediately, and **Read text** starts the local engine on demand. On Linux/WSL, inference is isolated in a killable child process with a 210-second hard limit and a Cancel read control. **Do not install `.[ocr]` directly on Linux before installing CPU PyTorch.** Recent PyTorch Linux wheels on the default PyPI index can bundle CUDA 13 and NVIDIA libraries, which are unnecessary for this CPU OCR workflow.
 
 From the activated project virtual environment, run:
 
@@ -70,9 +70,9 @@ From the activated project virtual environment, run:
 bash scripts/install-ocr-cpu.sh
 ```
 
-The script installs `torch` and `torchvision` from the official CPU-only PyTorch wheel index first, installs the OCR extra second, and verifies that `torch.version.cuda` is `None`. Pix2Text may still download its own recognition model weights the first time OCR is used; those are separate from CUDA runtimes.
+The script installs `torch` and `torchvision` from the official CPU-only PyTorch wheel index first, installs the OCR extra second, and verifies that `torch.version.cuda` is `None`. Pix2Text may still download its own recognition model weights the first time **Read text** is used; those are separate from CUDA runtimes.
 
-Without the OCR extra, image import/preview/editing and manual text entry still work, while the UI reports that local OCR is unavailable. The base Windows portable artifact currently packages the chat/Qt runtime but does not bundle Pix2Text's ML stack yet.
+Without the OCR extra, Snapshot capture/preview and manual text entry still work, while the attachment reports that local OCR is unavailable. The base Windows portable artifact currently packages the chat/Qt runtime but does not bundle Pix2Text's ML stack yet.
 
 ## Design direction
 
