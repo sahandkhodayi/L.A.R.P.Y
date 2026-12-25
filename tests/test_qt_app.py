@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import ast
+import base64
+import inspect
+import subprocess
+import sys
 from pathlib import Path
 
 from larpy.ui.qt import app as qt_app
@@ -70,6 +75,52 @@ def test_wsl_snapshot_capture_uses_adjustable_full_desktop_overlay(
     assert qt_app._capture_windows_region_path() == linux_path
     assert len(calls) == 2
 
+
+
+
+def test_windows_region_script_is_valid_powershell_on_windows() -> None:
+    if sys.platform != "win32":
+        return
+
+    source = inspect.getsource(qt_app._capture_windows_region_path)
+    tree = ast.parse(source)
+    script = next(
+        node.value.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name) and target.id == "script"
+            for target in node.targets
+        )
+        and isinstance(node.value, ast.Constant)
+        and isinstance(node.value.value, str)
+    )
+    encoded = base64.b64encode(script.encode("utf-8")).decode("ascii")
+    command = (
+        "$source = [Text.Encoding]::UTF8.GetString("
+        f"[Convert]::FromBase64String('{encoded}')); "
+        "$tokens = $null; $parseErrors = $null; "
+        "[System.Management.Automation.Language.Parser]::ParseInput("
+        "$source, [ref]$tokens, [ref]$parseErrors) | Out-Null; "
+        "if ($parseErrors.Count -gt 0) { "
+        "$parseErrors | ForEach-Object { [Console]::Error.WriteLine($_.Message) }; "
+        "exit 1 }"
+    )
+    result = subprocess.run(
+        [
+            "powershell.exe",
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            command,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr or result.stdout
 
 
 def test_native_windows_snapshot_keeps_the_windows_image_path(monkeypatch) -> None:
