@@ -1246,6 +1246,15 @@ class CompanionWindow(QMainWindow):
                 self._set_status("READING STOPPED")
                 self._set_reader_status("Local reading cancelled.")
             else:
+                lowered = message.lower()
+                if (
+                    "runtime dependency is missing" in lowered
+                    or "its imports failed" in lowered
+                    or "package is not installed" in lowered
+                ):
+                    reader_state = self._state.setdefault("reader", {})
+                    reader_state["ocr"] = {"available": False, "reason": message}
+                    self._configure_ocr_action_buttons()
                 self._set_reader_status(message)
                 self.chat_page_add_bubble(
                     "assistant", f"Screenshot captured, but local reading failed: {message}"
@@ -1671,6 +1680,7 @@ class CompanionWindow(QMainWindow):
         identifier = extraction.get("id")
         self._current_extraction_id = identifier if isinstance(identifier, int) else None
         self.reader_editor.setPlainText(str(extraction.get("markdown", "")))
+        self._configure_ocr_action_buttons()
         data_url = extraction.get("image_data_url")
         self._current_image_data = data_url if isinstance(data_url, str) else None
         self.image_preview.setPixmap(QPixmap())
