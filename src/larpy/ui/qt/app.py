@@ -202,40 +202,40 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
-$screen = [Windows.Forms.SystemInformation]::VirtualScreen
+$screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
 if ($screen.Width -lt 100 -or $screen.Height -lt 100) {
     throw 'Windows did not report a usable virtual desktop.'
 }
 
-$script:selection = [Drawing.Rectangle]::Empty
-$script:initialSelection = [Drawing.Rectangle]::Empty
-$script:dragStart = [Drawing.Point]::Empty
+$script:selection = [System.Drawing.Rectangle]::Empty
+$script:initialSelection = [System.Drawing.Rectangle]::Empty
+$script:dragStart = [System.Drawing.Point]::Empty
 $script:dragMode = 'none'
 $script:confirmed = $false
 $script:cancelled = $false
 $script:handleRadius = 9
-$form = New-Object Windows.Forms.Form
-$form.FormBorderStyle = [Windows.Forms.FormBorderStyle]::None
-$form.StartPosition = [Windows.Forms.FormStartPosition]::Manual
+$form = New-Object System.Windows.Forms.Form
+$form.FormBorderStyle = [System.System.Windows.Forms.FormBorderStyle]::None
+$form.StartPosition = [System.System.Windows.Forms.FormStartPosition]::Manual
 $form.Bounds = $screen
 $form.TopMost = $true
 $form.ShowInTaskbar = $false
 $form.KeyPreview = $true
-$form.AutoScaleMode = [Windows.Forms.AutoScaleMode]::None
-$form.BackColor = [Drawing.Color]::FromArgb(18, 15, 24)
+$form.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::None
+$form.BackColor = [System.Drawing.Color]::FromArgb(18, 15, 24)
 $form.Opacity = 0.76
-$form.Cursor = [Windows.Forms.Cursors]::Cross
+$form.Cursor = [System.Windows.Forms.Cursors]::Cross
 
 $form.Add_Paint({
     param($sender, $eventArgs)
     $graphics = $eventArgs.Graphics
-    $graphics.SmoothingMode = [Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
     $hint = 'DRAG TO SELECT  ·  INSIDE TO MOVE  ·  EDGES TO RESIZE  ·  ENTER TO CAPTURE  ·  ESC TO CANCEL'
-    $font = [Drawing.Font]::new('Segoe UI', 10, [Drawing.FontStyle]::Bold)
-    $hintBrush = [Drawing.SolidBrush]::new([Drawing.Color]::White)
-    $hintBack = [Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(205, 20, 17, 28))
+    $font = [System.Drawing.Font]::new('Segoe UI', 10, [System.System.Drawing.FontStyle]::Bold)
+    $hintBrush = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::White)
+    $hintBack = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(205, 20, 17, 28))
     $hintSize = $graphics.MeasureString($hint, $font)
-    $hintRect = [Drawing.RectangleF]::new(
+    $hintRect = [System.System.Drawing.RectangleF]::new(
         [Math]::Max(12, ($sender.ClientSize.Width - $hintSize.Width) / 2 - 14),
         16,
         $hintSize.Width + 28,
@@ -245,25 +245,25 @@ $form.Add_Paint({
     $graphics.DrawString($hint, $font, $hintBrush, ($hintRect.X + 14), ($hintRect.Y + 8))
 
     if ($script:selection.Width -gt 0 -and $script:selection.Height -gt 0) {
-        $selectionBrush = [Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(38, 190, 166, 255))
-        $outline = [Drawing.Pen]::new([Drawing.Color]::FromArgb(255, 222, 211, 255), 2)
-        $handleFill = [Drawing.SolidBrush]::new([Drawing.Color]::White)
-        $handleLine = [Drawing.Pen]::new([Drawing.Color]::FromArgb(255, 55, 43, 72), 1)
+        $selectionBrush = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(38, 190, 166, 255))
+        $outline = [System.Drawing.Pen]::new([System.Drawing.Color]::FromArgb(255, 222, 211, 255), 2)
+        $handleFill = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::White)
+        $handleLine = [System.Drawing.Pen]::new([System.Drawing.Color]::FromArgb(255, 55, 43, 72), 1)
         $rect = $script:selection
         $graphics.FillRectangle($selectionBrush, $rect)
         $graphics.DrawRectangle($outline, $rect)
         $points = @(
-            [Drawing.Point]::new($rect.Left, $rect.Top),
-            [Drawing.Point]::new([int]($rect.Left + $rect.Width / 2), $rect.Top),
-            [Drawing.Point]::new($rect.Right, $rect.Top),
-            [Drawing.Point]::new($rect.Left, [int]($rect.Top + $rect.Height / 2)),
-            [Drawing.Point]::new($rect.Right, [int]($rect.Top + $rect.Height / 2)),
-            [Drawing.Point]::new($rect.Left, $rect.Bottom),
-            [Drawing.Point]::new([int]($rect.Left + $rect.Width / 2), $rect.Bottom),
-            [Drawing.Point]::new($rect.Right, $rect.Bottom)
+            [System.Drawing.Point]::new($rect.Left, $rect.Top),
+            [System.Drawing.Point]::new([int]($rect.Left + $rect.Width / 2), $rect.Top),
+            [System.Drawing.Point]::new($rect.Right, $rect.Top),
+            [System.Drawing.Point]::new($rect.Left, [int]($rect.Top + $rect.Height / 2)),
+            [System.Drawing.Point]::new($rect.Right, [int]($rect.Top + $rect.Height / 2)),
+            [System.Drawing.Point]::new($rect.Left, $rect.Bottom),
+            [System.Drawing.Point]::new([int]($rect.Left + $rect.Width / 2), $rect.Bottom),
+            [System.Drawing.Point]::new($rect.Right, $rect.Bottom)
         )
         foreach ($point in $points) {
-            $handle = [Drawing.Rectangle]::new(
+            $handle = [System.Drawing.Rectangle]::new(
                 ($point.X - 5), ($point.Y - 5), 10, 10
             )
             $graphics.FillRectangle($handleFill, $handle)
@@ -281,7 +281,7 @@ $form.Add_Paint({
 
 $form.Add_MouseDown({
     param($sender, $eventArgs)
-    if ($eventArgs.Button -ne [Windows.Forms.MouseButtons]::Left) { return }
+    if ($eventArgs.Button -ne [System.Windows.Forms.MouseButtons]::Left) { return }
     $script:dragStart = $eventArgs.Location
     $script:initialSelection = $script:selection
     $rect = $script:selection
@@ -303,11 +303,11 @@ $form.Add_MouseDown({
             $script:dragMode = 'move'
         } else {
             $script:dragMode = 'draw'
-            $script:selection = [Drawing.Rectangle]::new($eventArgs.X, $eventArgs.Y, 0, 0)
+            $script:selection = [System.Drawing.Rectangle]::new($eventArgs.X, $eventArgs.Y, 0, 0)
         }
     } else {
         $script:dragMode = 'draw'
-        $script:selection = [Drawing.Rectangle]::new($eventArgs.X, $eventArgs.Y, 0, 0)
+        $script:selection = [System.Drawing.Rectangle]::new($eventArgs.X, $eventArgs.Y, 0, 0)
     }
     $sender.Invalidate()
 })
@@ -324,17 +324,17 @@ $form.Add_MouseMove({
             $top = $withinX -and ([Math]::Abs($eventArgs.Y - $rect.Top) -le $handleRadius)
             $bottom = $withinX -and ([Math]::Abs($eventArgs.Y - $rect.Bottom) -le $handleRadius)
             if (($left -and $top) -or ($right -and $bottom)) {
-                $sender.Cursor = [Windows.Forms.Cursors]::SizeNWSE
+                $sender.Cursor = [System.Windows.Forms.Cursors]::SizeNWSE
             } elseif (($right -and $top) -or ($left -and $bottom)) {
-                $sender.Cursor = [Windows.Forms.Cursors]::SizeNESW
+                $sender.Cursor = [System.Windows.Forms.Cursors]::SizeNESW
             } elseif ($left -or $right) {
-                $sender.Cursor = [Windows.Forms.Cursors]::SizeWE
+                $sender.Cursor = [System.Windows.Forms.Cursors]::SizeWE
             } elseif ($top -or $bottom) {
-                $sender.Cursor = [Windows.Forms.Cursors]::SizeNS
+                $sender.Cursor = [System.Windows.Forms.Cursors]::SizeNS
             } elseif ($rect.Contains($eventArgs.Location)) {
-                $sender.Cursor = [Windows.Forms.Cursors]::SizeAll
+                $sender.Cursor = [System.Windows.Forms.Cursors]::SizeAll
             } else {
-                $sender.Cursor = [Windows.Forms.Cursors]::Cross
+                $sender.Cursor = [System.Windows.Forms.Cursors]::Cross
             }
         }
         return
@@ -348,11 +348,11 @@ $form.Add_MouseMove({
         $top = [Math]::Min($script:dragStart.Y, $eventArgs.Y)
         $width = [Math]::Abs($dx)
         $height = [Math]::Abs($dy)
-        $script:selection = [Drawing.Rectangle]::new($left, $top, $width, $height)
+        $script:selection = [System.Drawing.Rectangle]::new($left, $top, $width, $height)
     } elseif ($script:dragMode -eq 'move') {
         $newX = [Math]::Max(0, [Math]::Min(($screen.Width - $initial.Width), ($initial.Left + $dx)))
         $newY = [Math]::Max(0, [Math]::Min(($screen.Height - $initial.Height), ($initial.Top + $dy)))
-        $script:selection = [Drawing.Rectangle]::new(
+        $script:selection = [System.Drawing.Rectangle]::new(
             $newX, $newY, $initial.Width, $initial.Height
         )
     } else {
@@ -364,18 +364,18 @@ $form.Add_MouseMove({
         if ($script:dragMode.Contains('R')) { $right = [Math]::Min($screen.Width, [Math]::Max($initial.Left + 24, ($initial.Right + $dx))) }
         if ($script:dragMode.Contains('T')) { $top = [Math]::Max(0, [Math]::Min($initial.Bottom - 24, ($initial.Top + $dy))) }
         if ($script:dragMode.Contains('B')) { $bottom = [Math]::Min($screen.Height, [Math]::Max($initial.Top + 24, ($initial.Bottom + $dy))) }
-        $script:selection = [Drawing.Rectangle]::FromLTRB($left, $top, $right, $bottom)
+        $script:selection = [System.Drawing.Rectangle]::FromLTRB($left, $top, $right, $bottom)
     }
     $sender.Invalidate()
 })
 
 $form.Add_MouseUp({
     param($sender, $eventArgs)
-    if ($eventArgs.Button -eq [Windows.Forms.MouseButtons]::Left) {
+    if ($eventArgs.Button -eq [System.Windows.Forms.MouseButtons]::Left) {
         if ($script:dragMode -eq 'draw' -and (
             $script:selection.Width -lt 24 -or $script:selection.Height -lt 24
         )) {
-            $script:selection = [Drawing.Rectangle]::Empty
+            $script:selection = [System.Drawing.Rectangle]::Empty
         }
         $script:dragMode = 'none'
         $sender.Invalidate()
@@ -384,11 +384,11 @@ $form.Add_MouseUp({
 
 $form.Add_KeyDown({
     param($sender, $eventArgs)
-    if ($eventArgs.KeyCode -eq [Windows.Forms.Keys]::Escape) {
+    if ($eventArgs.KeyCode -eq [System.Windows.Forms.Keys]::Escape) {
         $script:cancelled = $true
         $sender.Close()
         $eventArgs.Handled = $true
-    } elseif ($eventArgs.KeyCode -eq [Windows.Forms.Keys]::Enter) {
+    } elseif ($eventArgs.KeyCode -eq [System.Windows.Forms.Keys]::Enter) {
         if ($script:selection.Width -ge 24 -and $script:selection.Height -ge 24) {
             $script:confirmed = $true
             $sender.Close()
@@ -396,7 +396,7 @@ $form.Add_KeyDown({
         $eventArgs.Handled = $true
     }
 })
-$form.Add_Shown({ $form.Activate() })
+$form.Add_Shown({ param($sender, $eventArgs) $sender.Activate() })
 try {
     [void]$form.ShowDialog()
 } finally {
@@ -409,8 +409,8 @@ if (-not $script:confirmed -or $script:cancelled) {
 }
 
 Start-Sleep -Milliseconds 120
-$bitmap = [Drawing.Bitmap]::new($script:selection.Width, $script:selection.Height)
-$graphics = [Drawing.Graphics]::FromImage($bitmap)
+$bitmap = [System.Drawing.Bitmap]::new($script:selection.Width, $script:selection.Height)
+$graphics = [System.Drawing.Graphics]::FromImage($bitmap)
 try {
     $sourceX = $screen.Left + $script:selection.Left
     $sourceY = $screen.Top + $script:selection.Top
@@ -418,7 +418,7 @@ try {
     $path = Join-Path $env:TEMP (
         'larpy-snapshot-' + [Guid]::NewGuid().ToString('N') + '.png'
     )
-    $bitmap.Save($path, [Drawing.Imaging.ImageFormat]::Png)
+    $bitmap.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
     [Console]::WriteLine($path)
 } finally {
     $graphics.Dispose()
