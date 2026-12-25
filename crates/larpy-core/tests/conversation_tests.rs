@@ -239,6 +239,31 @@ async fn cancellation_preserves_partial_and_never_saves_assistant() {
 }
 
 #[tokio::test]
+async fn provider_cancellation_error_is_reported_as_cancelled_not_failed() {
+    let (mut service, store, _) = service_with(vec![Script::ErrorAfter {
+        chunks: vec!["partial ".into()],
+        error: LarpyError::Cancelled,
+    }]);
+    let mut deltas = Vec::new();
+    let failure = service
+        .stream_reply("Hello", None, CancellationToken::new(), |delta| {
+            deltas.push(delta.to_string())
+        })
+        .await
+        .unwrap_err();
+    match failure {
+        TurnFailure::Cancelled { partial } => assert_eq!(partial, "partial "),
+        other => panic!("unexpected {other:?}"),
+    }
+    assert_eq!(deltas, vec!["partial ".to_string()]);
+    assert!(!service.is_streaming());
+    let conversation = service.conversation().cloned().unwrap();
+    let records = store.get_messages(conversation.id).unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].role, Role::User);
+}
+
+#[tokio::test]
 async fn extraction_context_is_wrapped_and_linked() {
     let store: Arc<dyn LarpyStore> = Arc::new(MemoryStore::new());
     let provider = Arc::new(FakeProvider::new(vec![Script::Chunks {

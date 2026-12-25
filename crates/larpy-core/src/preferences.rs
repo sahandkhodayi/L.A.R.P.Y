@@ -3,13 +3,15 @@
 use serde::Serialize;
 use serde_json::Value;
 
-pub const DEFAULT_WIDTH: u32 = 1080;
-pub const DEFAULT_HEIGHT: u32 = 720;
-pub const COMPACT_WIDTH: u32 = 380;
-pub const COMPACT_HEIGHT: u32 = 560;
-pub const MIN_WIDTH: u32 = 380;
+pub const DEFAULT_WIDTH: u32 = 420;
+pub const DEFAULT_HEIGHT: u32 = 640;
+pub const COMPACT_WIDTH: u32 = 420;
+pub const COMPACT_HEIGHT: u32 = 640;
+pub const EXPANDED_WIDTH: u32 = 920;
+pub const EXPANDED_HEIGHT: u32 = 700;
+pub const MIN_WIDTH: u32 = 360;
 pub const MAX_WIDTH: u32 = 2200;
-pub const MIN_HEIGHT: u32 = 460;
+pub const MIN_HEIGHT: u32 = 480;
 pub const MAX_HEIGHT: u32 = 1600;
 pub const DEFAULT_TTS_RATE: f64 = 1.0;
 pub const MIN_TTS_RATE: f64 = 0.5;
@@ -51,7 +53,7 @@ impl Default for AppPreferences {
             y: None,
             on_top: false,
             theme: "midnight".into(),
-            compact: false,
+            compact: true,
             voice_enabled: true,
             voice_consent: false,
             auto_speak: false,

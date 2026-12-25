@@ -69,7 +69,13 @@ fn main() -> ExitCode {
 }
 
 fn init_tracing() {
-    let filter = std::env::var("LARPY_LOG").unwrap_or_else(|_| "warn".into());
+    // sctk-adwaita (Wayland client-side decorations, pulled in transitively by
+    // winit) probes xdg-desktop-portal for `color-scheme` with a 100 ms
+    // dbus-send timeout and logs a loud error when the portal is absent (common
+    // on WSLg). L.A.R.P.Y. uses its own explicit Midnight/Dark theme, so the
+    // probe is irrelevant; silence only that dependency target by default and
+    // keep all other warnings/errors visible. LARPY_LOG overrides this filter.
+    let filter = std::env::var("LARPY_LOG").unwrap_or_else(|_| "warn,sctk_adwaita=off".into());
     let _ = tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(std::io::stderr)

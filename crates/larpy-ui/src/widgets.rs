@@ -13,24 +13,12 @@ pub fn eyebrow<'a>(label: impl Into<String>, tokens: Tokens) -> Text<'a> {
 
 pub fn panel<'a>(content: impl Into<Element<'a, Message>>, tokens: Tokens) -> Element<'a, Message> {
     container(content)
-        .padding(16)
+        .padding(12)
         .width(Length::Fill)
         .style(container_style(
             Some(tokens.surface1),
             Some(tokens.border),
-            10.0,
-        ))
-        .into()
-}
-
-pub fn card<'a>(content: impl Into<Element<'a, Message>>, tokens: Tokens) -> Element<'a, Message> {
-    container(content)
-        .padding(14)
-        .width(Length::Fill)
-        .style(container_style(
-            Some(tokens.surface2),
-            Some(tokens.border),
-            9.0,
+            12.0,
         ))
         .into()
 }
@@ -41,7 +29,7 @@ pub fn btn<'a>(
     tokens: Tokens,
     on_press: Option<Message>,
 ) -> Element<'a, Message> {
-    btn_sized(label, kind, tokens, on_press, 13, [6, 11])
+    btn_sized(label, kind, tokens, on_press, 12, [6, 11])
 }
 
 pub fn small_btn<'a>(
@@ -51,6 +39,59 @@ pub fn small_btn<'a>(
     on_press: Option<Message>,
 ) -> Element<'a, Message> {
     btn_sized(label, kind, tokens, on_press, 11, [4, 8])
+}
+
+/// Compact square-ish icon button used in the header and composer toolbar.
+pub fn icon_btn<'a>(
+    glyph: impl Into<String>,
+    kind: ButtonKind,
+    tokens: Tokens,
+    on_press: Option<Message>,
+) -> Element<'a, Message> {
+    button(text(glyph.into()).size(14).color(tokens.text_soft))
+        .padding([4, 7])
+        .style(button_style(tokens, kind))
+        .on_press_maybe(on_press)
+        .clip(true)
+        .into()
+}
+
+/// Text+glyph toolbar button that stays compact.
+pub fn tool_btn<'a>(
+    glyph: &'static str,
+    label: impl Into<String>,
+    active: bool,
+    tokens: Tokens,
+    on_press: Option<Message>,
+) -> Element<'a, Message> {
+    let label = label.into();
+    let color = if active {
+        tokens.accent_soft
+    } else {
+        tokens.text_soft
+    };
+    button(
+        iced::widget::row![
+            text(glyph)
+                .size(12)
+                .color(if active { tokens.accent } else { tokens.muted }),
+            Space::with_width(4),
+            text(label).size(11).color(color),
+        ]
+        .align_y(Alignment::Center),
+    )
+    .padding([4, 8])
+    .style(button_style(
+        tokens,
+        if active {
+            ButtonKind::ChipActive
+        } else {
+            ButtonKind::Ghost
+        },
+    ))
+    .on_press_maybe(on_press)
+    .clip(true)
+    .into()
 }
 
 fn btn_sized<'a>(
@@ -83,7 +124,7 @@ pub fn badge<'a>(
             text_color: Some(fg),
             background: Some(Background::Color(bg)),
             border: Border {
-                radius: 9.0.into(),
+                radius: 8.0.into(),
                 width: 1.0,
                 color: border,
             },
@@ -119,7 +160,7 @@ pub fn divider<'a>(tokens: Tokens) -> Element<'a, Message> {
 pub fn input<'a>(placeholder: &'a str, value: &'a str, tokens: Tokens) -> TextInput<'a, Message> {
     text_input_widget(placeholder, value)
         .padding([8, 10])
-        .size(13)
+        .size(12)
         .width(Length::Fill)
         .style(text_input_style(tokens))
 }
@@ -132,28 +173,30 @@ pub fn modal<'a>(
 ) -> Element<'a, Message> {
     let card = container(
         iced::widget::column![
-            text(title).size(18).color(tokens.text),
+            text(title).size(17).color(tokens.text).font(bold_font()),
             Space::with_height(12),
             body.into(),
-            Space::with_height(18),
+            Space::with_height(16),
             actions.into(),
         ]
         .width(Length::Fill),
     )
-    .padding(22)
-    .width(Length::Fixed(560.0))
+    .padding(18)
+    .width(Length::Fill)
+    .max_width(430.0)
     .style(container_style(
         Some(tokens.surface1),
         Some(tokens.border_strong),
-        12.0,
+        14.0,
     ));
     container(card)
         .width(Length::Fill)
         .height(Length::Fill)
+        .padding(16)
         .center_x(Length::Fill)
         .center_y(Length::Fill)
         .style(container_style(
-            Some(Color::from_rgba(0.0, 0.0, 0.0, 0.62)),
+            Some(Color::from_rgba(0.0, 0.0, 0.0, 0.66)),
             None,
             0.0,
         ))
@@ -163,6 +206,13 @@ pub fn modal<'a>(
 pub fn bold_font() -> iced::Font {
     iced::Font {
         weight: iced::font::Weight::Bold,
+        ..iced::Font::DEFAULT
+    }
+}
+
+pub fn semibold_font() -> iced::Font {
+    iced::Font {
+        weight: iced::font::Weight::Semibold,
         ..iced::Font::DEFAULT
     }
 }
@@ -178,11 +228,25 @@ pub fn hint_row<'a>(
 ) -> Element<'a, Message> {
     iced::widget::row![
         text(left.into())
-            .size(12)
+            .size(11)
             .color(tokens.muted)
             .width(Length::Fill),
-        text(right.into()).size(12).color(tokens.text_soft),
+        text(right.into()).size(11).color(tokens.text_soft),
     ]
     .align_y(Alignment::Center)
+    .spacing(8)
+    .into()
+}
+
+pub fn section_title<'a>(title: &'a str, tokens: Tokens) -> Element<'a, Message> {
+    container(
+        iced::widget::column![
+            text(title).size(13).color(tokens.text).font(bold_font()),
+            Space::with_height(6),
+            divider(tokens),
+        ]
+        .width(Length::Fill),
+    )
+    .width(Length::Fill)
     .into()
 }

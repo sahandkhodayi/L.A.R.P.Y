@@ -94,7 +94,7 @@ fn new_database_has_schema_version_four_and_persists_across_reopen() {
     let prefs = store.load_preferences().unwrap();
     assert_eq!(prefs.theme, "amber");
     assert!(prefs.voice_consent);
-    std::fs::remove_dir_all(dir).unwrap();
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[cfg(unix)]
@@ -108,7 +108,7 @@ fn database_permissions_are_owner_only() {
     assert_eq!(mode, 0o600);
     let dir_mode = std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
     assert_eq!(dir_mode, 0o700);
-    std::fs::remove_dir_all(dir).unwrap();
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 fn create_schema_v1(conn: &Connection) {
@@ -159,7 +159,7 @@ fn migrates_v1_database_without_losing_conversations() {
     assert!(messages[0].source.is_none());
     assert!(store.list_extractions(10).unwrap().is_empty());
     assert_eq!(store.load_preferences().unwrap(), AppPreferences::default());
-    std::fs::remove_dir_all(dir).unwrap();
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -241,7 +241,7 @@ fn migrates_v3_database_with_reader_and_source_data_intact() {
     assert_eq!(record.blocks[0].bbox, Some([1.0, 2.0, 3.0, 4.0]));
     assert_eq!(record.warnings.len(), 1);
     assert_eq!(record.image_path.as_deref(), Some("/tmp/page.png"));
-    std::fs::remove_dir_all(dir).unwrap();
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -253,7 +253,7 @@ fn future_schema_version_is_rejected() {
     }
     let error = SqliteStore::open(&db).unwrap_err();
     assert!(error.to_string().contains("schema version 99"));
-    std::fs::remove_dir_all(dir).unwrap();
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -301,7 +301,7 @@ fn conversation_search_and_crud_work() {
     assert!(store.delete_conversation(first.id).unwrap());
     assert!(!store.delete_conversation(first.id).unwrap());
     assert!(store.get_messages(first.id).unwrap().is_empty());
-    std::fs::remove_dir_all(dir).unwrap();
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -400,7 +400,7 @@ fn extraction_lifecycle_and_metadata_roundtrip() {
     assert_eq!(cleared.len(), 1);
     assert_eq!(cleared[0].id, second.id);
     assert!(store.list_extractions(10).unwrap().is_empty());
-    std::fs::remove_dir_all(dir).unwrap();
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -440,8 +440,8 @@ fn preferences_import_legacy_desktop_json_without_overwriting() {
     );
     let serialized = AppPreferences::default().to_json_pretty();
     assert!(!serialized.contains("api_key"));
-    std::fs::remove_dir_all(dir).unwrap();
-    std::fs::remove_dir_all(fresh.0).unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+    let _ = std::fs::remove_dir_all(fresh.0);
 }
 
 #[test]
@@ -453,7 +453,7 @@ fn invalid_rows_surface_storage_errors() {
     let created = store.create_extraction(&input).unwrap();
     let error = store.get_extraction(created.id).unwrap_err();
     assert!(error.to_string().contains("invalid extraction source"));
-    std::fs::remove_dir_all(dir).unwrap();
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -466,5 +466,5 @@ fn open_errors_are_reported_safely() {
         .to_string()
         .contains("Could not open the conversation database"));
     assert!(!Path::new(&db).exists());
-    std::fs::remove_dir_all(dir).unwrap();
+    let _ = std::fs::remove_dir_all(dir);
 }

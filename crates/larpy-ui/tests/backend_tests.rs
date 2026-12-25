@@ -402,8 +402,14 @@ fn backend_streams_persists_restarts_reader_and_cancels() {
         .expect("cancel should produce TurnCancelled");
     assert_eq!(cancelled.0, "partial");
     let stored_messages = cancelled.1.messages;
-    assert_eq!(stored_messages.len(), 1);
-    assert_eq!(stored_messages[0].content, "SLOW request");
+    // Previous two messages remain, this turn's user message was saved before
+    // the provider call, and the cancelled assistant partial must not persist.
+    assert_eq!(stored_messages.len(), 3);
+    assert_eq!(stored_messages[0].content, "Hello");
+    assert_eq!(stored_messages[2].content, "SLOW request");
+    assert!(stored_messages
+        .iter()
+        .all(|message| message.content != "partial"));
 
     drop(handle);
     std::fs::remove_dir_all(dir).unwrap();

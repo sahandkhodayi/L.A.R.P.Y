@@ -114,25 +114,30 @@ impl ReaderService {
         self.record_import(source_kind, filename, bytes)
     }
 
-    /// Capture the screen after an explicit user action, then preview locally.
-    pub fn capture_screen(&self) -> Result<ExtractionRecord, LarpyError> {
+    /// Capture a user-selected screen region after an explicit action, then preview locally.
+    /// Returns `Ok(None)` when the user cancelled the selector with Escape.
+    pub fn capture_region(&self) -> Result<Option<ExtractionRecord>, LarpyError> {
         let temp_capture = self
             .captures
             .temp_dir()
             .join(format!("screen-{}.png", uuid::Uuid::new_v4().simple()));
-        let result = larpy_platform::capture_fullscreen_png(&temp_capture);
-        let record = match result {
-            Ok(()) => {
+        let outcome = larpy_platform::capture_region_png(&temp_capture);
+        let record = match outcome {
+            Ok(larpy_platform::RegionCaptureOutcome::Cancelled) => {
+                let _ = std::fs::remove_file(&temp_capture);
+                Ok(None)
+            }
+            Ok(larpy_platform::RegionCaptureOutcome::Captured { .. }) => {
                 let bytes = std::fs::read(&temp_capture).map_err(|error| {
-                    LarpyError::Capture(format!("Could not read the captured screen: {error}"))
+                    LarpyError::Capture(format!("Could not read the captured region: {error}"))
                 });
                 let _ = std::fs::remove_file(&temp_capture);
                 let bytes = bytes?;
-                self.record_import("screen_full", None, &bytes)
+                self.record_import("screen_region", None, &bytes).map(Some)
             }
             Err(error) => {
                 let _ = std::fs::remove_file(&temp_capture);
-                return Err(error);
+                Err(error)
             }
         };
         record

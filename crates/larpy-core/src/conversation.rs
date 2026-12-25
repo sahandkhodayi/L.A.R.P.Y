@@ -317,7 +317,15 @@ impl ConversationService {
                             complete = true;
                             break;
                         }
-                        Some(Err(LarpyError::Cancelled)) | None => break,
+                        Some(Err(LarpyError::Cancelled)) => {
+                            return Err(TurnFailure::Cancelled { partial });
+                        }
+                        None => {
+                            if cancel.is_cancelled() {
+                                return Err(TurnFailure::Cancelled { partial });
+                            }
+                            break;
+                        }
                         Some(Err(error)) => {
                             return Err(TurnFailure::Failed { error, partial });
                         }
@@ -326,6 +334,9 @@ impl ConversationService {
             }
         }
         if !complete {
+            if cancel.is_cancelled() {
+                return Err(TurnFailure::Cancelled { partial });
+            }
             let message = if partial.is_empty() {
                 "The provider returned an empty response."
             } else {

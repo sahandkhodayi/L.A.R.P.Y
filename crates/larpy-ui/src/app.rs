@@ -1,6 +1,7 @@
 //! Iced application state, messages, update loop and subscriptions.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use chrono::{DateTime, Local, Utc};
 use iced::keyboard::{key::Named, Key};
@@ -10,9 +11,12 @@ use larpy_core::models::{
     ConnectionTestResult, Conversation, ConversationSummary, ExtractionRecord,
     ProviderCapabilities, ReaderMode, Role, StoredMessage,
 };
-use larpy_core::preferences::{AppPreferences, MAX_HEIGHT, MAX_WIDTH, MIN_HEIGHT, MIN_WIDTH};
+use larpy_core::preferences::{
+    AppPreferences, COMPACT_HEIGHT, COMPACT_WIDTH, EXPANDED_HEIGHT, EXPANDED_WIDTH, MAX_HEIGHT,
+    MAX_WIDTH, MIN_HEIGHT, MIN_WIDTH,
+};
 use larpy_core::state::AssistantState;
-use larpy_platform::PlatformInfo;
+use larpy_platform::{GlobalHotkeys, HotkeyAction, PlatformInfo};
 use larpy_voice::VoiceStatus;
 
 use crate::backend::{
@@ -23,12 +27,12 @@ use crate::theme::{iced_theme, tokens, ThemePreset, Tokens};
 
 pub const SEARCH_INPUT_ID: &str = "larpy-conversation-search";
 pub const CHAT_SCROLL_ID: &str = "larpy-chat-scroll";
-pub const NARROW_BREAKPOINT: f32 = 940.0;
+/// Width beyond which the expanded, roomier composition is used.
+pub const EXPANDED_BREAKPOINT: f32 = 740.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
-    Home,
-    Chat,
+    Companion,
     Reader,
     Settings,
 }
@@ -36,8 +40,7 @@ pub enum View {
 impl View {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Home => "Home",
-            Self::Chat => "Chat",
+            Self::Companion => "Assistant",
             Self::Reader => "Reader",
             Self::Settings => "Settings",
         }
@@ -45,10 +48,81 @@ impl View {
 
     pub fn glyph(self) -> &'static str {
         match self {
-            Self::Home => "⌂",
-            Self::Chat => "✦",
+            Self::Companion => "✦",
             Self::Reader => "▤",
             Self::Settings => "⚙",
+        }
+    }
+}
+
+/// Compact quick actions that map to real workflows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuickAction {
+    Ask,
+    CaptureRead,
+    MathTutor,
+    Explain,
+    Summarize,
+    StudyQuiz,
+}
+
+impl QuickAction {
+    pub const ALL: [Self; 6] = [
+        Self::Ask,
+        Self::CaptureRead,
+        Self::MathTutor,
+        Self::Explain,
+        Self::Summarize,
+        Self::StudyQuiz,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Ask => "Ask L.A.R.P.Y.",
+            Self::CaptureRead => "Capture & Read",
+            Self::MathTutor => "Math Tutor",
+            Self::Explain => "Explain",
+            Self::Summarize => "Summarize",
+            Self::StudyQuiz => "Study / Quiz",
+        }
+    }
+
+    pub fn glyph(self) -> &'static str {
+        match self {
+            Self::Ask => "✦",
+            Self::CaptureRead => "⌖",
+            Self::MathTutor => "∑",
+            Self::Explain => "◇",
+            Self::Summarize => "≡",
+            Self::StudyQuiz => "✓",
+        }
+    }
+
+    pub fn reader_mode(self) -> Option<ReaderMode> {
+        match self {
+            Self::MathTutor => Some(ReaderMode::MathTutor),
+            Self::Explain => Some(ReaderMode::Explain),
+            Self::Summarize => Some(ReaderMode::Notes),
+            Self::StudyQuiz => Some(ReaderMode::Quiz),
+            Self::Ask | Self::CaptureRead => None,
+        }
+    }
+
+    pub fn instruction(self) -> Option<&'static str> {
+        match self {
+            Self::Ask | Self::CaptureRead => None,
+            Self::MathTutor => Some(
+                "Act as a math tutor. Explain every equation and step clearly, including intermediate algebra and the rules used.",
+            ),
+            Self::Explain => Some(
+                "Explain this clearly and concisely, define the key terms, and give a short intuitive example.",
+            ),
+            Self::Summarize => Some(
+                "Summarize this into concise, well-structured key points with the essential definitions and formulas.",
+            ),
+            Self::StudyQuiz => Some(
+                "Study / Quiz mode: give a brief explanation, then quiz me one question at a time, waiting for my answer before giving feedback.",
+            ),
         }
     }
 }
@@ -264,6 +338,8 @@ pub fn is_image_path(path: &Path) -> bool {
 pub struct ReaderDocumentUi {
     pub record: ExtractionRecord,
     pub preview_handle: Option<image::Handle>,
+    pub preview_size: Option<(u32, u32)>,
+    pub zoom: f32,
 }
 
 pub struct ReaderUi {
@@ -277,6 +353,7 @@ pub struct ReaderUi {
     pub busy_label: String,
     pub error: Option<String>,
     pub show_preview: bool,
+    pub show_saved: bool,
     pub file_picker: Option<FilePicker>,
 }
 
@@ -293,6 +370,7 @@ impl ReaderUi {
             busy_label: String::new(),
             error: None,
             show_preview: false,
+            show_saved: false,
             file_picker: None,
         }
     }
@@ -301,14 +379,19 @@ impl ReaderUi {
 #[derive(Debug, Clone)]
 pub enum Message {
     Tick,
-    WindowResized(Size),
-    FileDropped(PathBuf),
+    WindowId(Option<window::Id>),
+    WindowEvent(window::Id, window::Event),
     Navigate(View),
     DismissBanner,
-    // Chat / Home
-    ComposerChanged(String),
+    RequestClose,
+    MinimizeWindow,
+    ToggleExpanded,
+    AlwaysOnTopToggled(bool),
+    ToggleHistory,
+    CloseHistory,
+    // Companion / chat
+    ComposerAction(text_editor::Action),
     ComposerSubmit,
-    HomeSubmit,
     NewChat,
     SelectConversation(i64),
     SearchChanged(String),
@@ -318,8 +401,11 @@ pub enum Message {
     RequestDeleteConversation(i64),
     ConfirmDeleteConversation,
     StopGeneration,
-    UseSuggestion(String),
     CopyText(String),
+    QuickAction(QuickAction),
+    ClearWorkflow,
+    StartCapture,
+    CaptureOverlayReady,
     // Global shortcuts
     FocusSearch,
     GlobalEscape,
@@ -369,6 +455,10 @@ pub enum Message {
     ReaderModeSelected(ReaderMode),
     ReaderQuestionChanged(String),
     ReaderTogglePreview,
+    ReaderToggleSaved,
+    ReaderZoomIn,
+    ReaderZoomOut,
+    ReaderZoomReset,
     ReaderSave,
     ReaderSend,
     RequestDeleteExtraction(i64),
@@ -377,11 +467,16 @@ pub enum Message {
 
 pub struct App {
     pub(crate) backend: BackendHandle,
+    pub(crate) hotkeys: GlobalHotkeys,
     pub(crate) bootstrapped: bool,
     pub(crate) fatal_error: Option<String>,
     pub(crate) view: View,
+    pub(crate) window_id: Option<window::Id>,
     pub(crate) window_size: Size,
     pub(crate) narrow: bool,
+    pub(crate) window_hidden: bool,
+    pub(crate) capture_in_progress: bool,
+    pub(crate) history_open: bool,
     pub(crate) animation_phase: f32,
     pub(crate) tick_count: u64,
     pub(crate) geometry_dirty: bool,
@@ -406,8 +501,9 @@ pub struct App {
     pub(crate) search_results: Option<Vec<ConversationSummary>>,
     pub(crate) active_conversation: Option<Conversation>,
     pub(crate) messages: Vec<UiMessage>,
-    pub(crate) composer: String,
+    pub(crate) composer: text_editor::Content,
     pub(crate) search_query: String,
+    pub(crate) active_workflow: Option<QuickAction>,
     pub(crate) streaming: bool,
     pub(crate) active_turn_id: Option<u64>,
     pub(crate) model: String,
@@ -429,19 +525,39 @@ impl App {
         settings: larpy_core::Settings,
         env: std::collections::HashMap<String, String>,
     ) -> (Self, Task<Message>) {
+        Self::new_with_preferences(settings, env, AppPreferences::default())
+    }
+
+    pub fn new_with_preferences(
+        settings: larpy_core::Settings,
+        env: std::collections::HashMap<String, String>,
+        initial_preferences: AppPreferences,
+    ) -> (Self, Task<Message>) {
+        let hotkeys = GlobalHotkeys::start(
+            settings.hotkey(),
+            larpy_platform::DEFAULT_QUICK_CAPTURE_HOTKEY,
+        );
         let backend = BackendHandle::spawn(settings, env);
+        let width = initial_preferences.width.max(MIN_WIDTH) as f32;
+        let height = initial_preferences.height.max(MIN_HEIGHT) as f32;
+        let narrow = width < EXPANDED_BREAKPOINT;
         let app = Self {
             backend,
+            hotkeys,
             bootstrapped: false,
             fatal_error: None,
-            view: View::Home,
-            window_size: Size::new(1180.0, 800.0),
-            narrow: false,
+            view: View::Companion,
+            window_id: None,
+            window_size: Size::new(width, height),
+            narrow,
+            window_hidden: false,
+            capture_in_progress: false,
+            history_open: false,
             animation_phase: 0.0,
             tick_count: 0,
             geometry_dirty: false,
             settings_view: None,
-            preferences: AppPreferences::default(),
+            preferences: initial_preferences,
             platform: None,
             voice_status: None,
             assistant_state: AssistantState::Idle,
@@ -459,8 +575,9 @@ impl App {
             search_results: None,
             active_conversation: None,
             messages: Vec::new(),
-            composer: String::new(),
+            composer: text_editor::Content::new(),
             search_query: String::new(),
+            active_workflow: None,
             streaming: false,
             active_turn_id: None,
             model: String::new(),
@@ -470,7 +587,8 @@ impl App {
             ptt_active: false,
             reader: ReaderUi::new(),
         };
-        (app, Task::none())
+        let task = window::get_latest().map(Message::WindowId);
+        (app, task)
     }
 
     pub fn theme(&self) -> Theme {
@@ -484,9 +602,9 @@ impl App {
             33
         };
         Subscription::batch([
-            time::every(std::time::Duration::from_millis(interval)).map(|_| Message::Tick),
+            time::every(Duration::from_millis(interval)).map(|_| Message::Tick),
             event::listen_with(Self::listen_events),
-            window::resize_events().map(|(_id, size)| Message::WindowResized(size)),
+            window::events().map(|(id, event)| Message::WindowEvent(id, event)),
         ])
     }
 
@@ -496,18 +614,21 @@ impl App {
                 Key::Named(Named::Escape) => Some(Message::GlobalEscape),
                 Key::Character(character) => {
                     let control = modifiers.control() || modifiers.command();
-                    if modifiers.shift() && control && character.as_str() == " " {
+                    if modifiers.shift() && control && character.eq_ignore_ascii_case("v") {
                         return Some(Message::ToggleVoice);
                     }
+                    if control && modifiers.shift() && character.eq_ignore_ascii_case("s") {
+                        return Some(Message::StartCapture);
+                    }
                     if control {
-                        match character.as_str() {
-                            "n" | "N" => return Some(Message::NewChat),
-                            "k" | "K" => return Some(Message::FocusSearch),
+                        match character.to_ascii_lowercase().as_str() {
+                            "n" => return Some(Message::NewChat),
+                            "k" => return Some(Message::FocusSearch),
+                            "e" => return Some(Message::ToggleExpanded),
                             "," => return Some(Message::Navigate(View::Settings)),
-                            "1" => return Some(Message::Navigate(View::Home)),
-                            "2" => return Some(Message::Navigate(View::Chat)),
-                            "3" => return Some(Message::Navigate(View::Reader)),
-                            "4" => return Some(Message::Navigate(View::Settings)),
+                            "1" => return Some(Message::Navigate(View::Companion)),
+                            "2" => return Some(Message::Navigate(View::Reader)),
+                            "3" => return Some(Message::Navigate(View::Settings)),
                             _ => {}
                         }
                     }
@@ -515,7 +636,6 @@ impl App {
                 }
                 _ => None,
             },
-            Event::Window(window::Event::FileDropped(path)) => Some(Message::FileDropped(path)),
             _ => None,
         }
     }
@@ -530,6 +650,11 @@ impl App {
 
     pub(crate) fn reduced_motion(&self) -> bool {
         self.preferences.reduced_motion
+    }
+
+    /// True when the window is wide enough for the roomier composition.
+    pub(crate) fn expanded_layout(&self) -> bool {
+        self.window_size.width >= EXPANDED_BREAKPOINT
     }
 
     pub(crate) fn credentials_configured(&self) -> bool {
@@ -551,6 +676,10 @@ impl App {
             Some(results) => results,
             None => &self.conversations,
         }
+    }
+
+    pub(crate) fn composer_text(&self) -> String {
+        self.composer.text()
     }
 
     fn send(&self, command: Command) -> bool {
@@ -578,6 +707,75 @@ impl App {
         )
     }
 
+    fn hide_window_task(&self) -> Vec<Task<Message>> {
+        let mut tasks = Vec::new();
+        // Native hide is a robust Windows fallback while Iced handles the rest.
+        let _ = larpy_platform::hide_own_windows();
+        if let Some(id) = self.window_id {
+            tasks.push(window::change_mode(id, window::Mode::Hidden));
+        }
+        tasks
+    }
+
+    fn restore_window_task(&self) -> Task<Message> {
+        let mut tasks = Vec::new();
+        let _ = larpy_platform::restore_own_windows();
+        if let Some(id) = self.window_id {
+            tasks.push(window::change_mode(id, window::Mode::Windowed));
+            tasks.push(window::gain_focus(id));
+        }
+        if tasks.is_empty() {
+            Task::none()
+        } else {
+            Task::batch(tasks)
+        }
+    }
+
+    fn start_region_capture(&mut self) -> Task<Message> {
+        if self.capture_in_progress {
+            return Task::none();
+        }
+        if self.reader.busy {
+            self.set_banner(
+                BannerKind::Warning,
+                "Reader is busy finishing another operation. Try again in a moment.",
+            );
+            return Task::none();
+        }
+        let available = self
+            .reader
+            .capabilities
+            .as_ref()
+            .map(|snapshot| snapshot.capabilities.capture_supported)
+            .unwrap_or(false);
+        if !available {
+            self.view = View::Reader;
+            let note = self
+                .reader
+                .capabilities
+                .as_ref()
+                .map(|snapshot| snapshot.capabilities.capture_notes.join(" "))
+                .filter(|note| !note.trim().is_empty())
+                .unwrap_or_else(|| {
+                    "Screen region capture is unavailable in this environment. Import an image instead."
+                        .into()
+                });
+            self.set_banner(BannerKind::Warning, note);
+            return Task::none();
+        }
+        self.capture_in_progress = true;
+        self.reader.error = None;
+        self.history_open = false;
+        let mut tasks = self.hide_window_task();
+        tasks.push(Task::perform(
+            async {
+                tokio::time::sleep(Duration::from_millis(230)).await;
+            },
+            |_| Message::CaptureOverlayReady,
+        ));
+        Task::batch(tasks)
+    }
+
     fn start_push_to_talk(&mut self) {
         if !self.preferences.voice_enabled {
             self.set_banner(
@@ -597,6 +795,16 @@ impl App {
         let _ = self.send(Command::BeginListening);
     }
 
+    fn stop_listening(&mut self) {
+        if self.voice_listening || matches!(self.assistant_state, AssistantState::Listening) {
+            self.ptt_active = false;
+            let _ = self.send(Command::EndListening);
+        } else if self.ptt_active {
+            self.ptt_active = false;
+            let _ = self.send(Command::CancelListening);
+        }
+    }
+
     fn release_push_to_talk(&mut self) {
         if self.ptt_active || self.voice_listening {
             self.ptt_active = false;
@@ -606,8 +814,7 @@ impl App {
 
     fn toggle_voice(&mut self) {
         if self.voice_listening || matches!(self.assistant_state, AssistantState::Listening) {
-            self.ptt_active = false;
-            let _ = self.send(Command::EndListening);
+            self.stop_listening();
         } else {
             self.start_push_to_talk();
         }
@@ -663,42 +870,18 @@ impl App {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Tick => self.on_tick(),
-            Message::WindowResized(size) => {
-                self.window_size = size;
-                self.narrow = size.width < NARROW_BREAKPOINT;
-                if self.bootstrapped {
-                    let width = (size.width.round() as i64)
-                        .clamp(MIN_WIDTH as i64, MAX_WIDTH as i64)
-                        as u32;
-                    let height = (size.height.round() as i64)
-                        .clamp(MIN_HEIGHT as i64, MAX_HEIGHT as i64)
-                        as u32;
-                    if width != self.preferences.width || height != self.preferences.height {
-                        self.preferences.width = width;
-                        self.preferences.height = height;
-                        self.geometry_dirty = true;
-                    }
+            Message::WindowId(id) => {
+                if self.window_id.is_none() {
+                    self.window_id = id;
                 }
                 Task::none()
             }
-            Message::FileDropped(path) => {
-                if is_image_path(&path) && path.is_file() {
-                    self.view = View::Reader;
-                    self.reader.error = None;
-                    if let Some(picker) = self.reader.file_picker.as_mut() {
-                        picker.navigate(path.parent().unwrap_or(&picker.dir).to_path_buf());
-                    }
-                    let _ = self.send(Command::ImportImage(path.to_string_lossy().to_string()));
-                } else {
-                    self.set_banner(
-                        BannerKind::Warning,
-                        "Drop a PNG, JPEG, WEBP or BMP image to import it in Reader.",
-                    );
-                }
-                Task::none()
-            }
+            Message::WindowEvent(id, event) => self.on_window_event(id, event),
             Message::Navigate(view) => {
                 self.view = view;
+                if view == View::Companion {
+                    self.history_open = false;
+                }
                 Task::none()
             }
             Message::DismissBanner => {
@@ -707,20 +890,92 @@ impl App {
                 self.reader.error = None;
                 Task::none()
             }
+            Message::RequestClose => {
+                self.persist_preferences();
+                if let Some(id) = self.window_id {
+                    window::close(id)
+                } else {
+                    Task::none()
+                }
+            }
+            Message::MinimizeWindow => {
+                if let Some(id) = self.window_id {
+                    window::minimize(id, true)
+                } else {
+                    Task::none()
+                }
+            }
+            Message::ToggleExpanded => {
+                self.preferences.compact = !self.preferences.compact;
+                let (width, height) = if self.preferences.compact {
+                    (COMPACT_WIDTH, COMPACT_HEIGHT)
+                } else {
+                    (EXPANDED_WIDTH, EXPANDED_HEIGHT)
+                };
+                self.preferences.width = width;
+                self.preferences.height = height;
+                self.window_size = Size::new(width as f32, height as f32);
+                self.narrow = (width as f32) < EXPANDED_BREAKPOINT;
+                self.persist_preferences();
+                if let Some(id) = self.window_id {
+                    Task::batch([
+                        window::resize(id, Size::new(width as f32, height as f32)),
+                        window::gain_focus(id),
+                    ])
+                } else {
+                    Task::none()
+                }
+            }
+            Message::AlwaysOnTopToggled(value) => {
+                self.preferences.on_top = value;
+                self.persist_preferences();
+                if let Some(id) = self.window_id {
+                    window::change_level(
+                        id,
+                        if value {
+                            window::Level::AlwaysOnTop
+                        } else {
+                            window::Level::Normal
+                        },
+                    )
+                } else {
+                    Task::none()
+                }
+            }
+            Message::ToggleHistory => {
+                self.history_open = !self.history_open;
+                Task::none()
+            }
+            Message::CloseHistory => {
+                self.history_open = false;
+                Task::none()
+            }
             Message::GlobalEscape => {
                 if self.modal.is_some() {
                     self.modal = None;
                 } else if self.reader.file_picker.is_some() {
                     self.reader.file_picker = None;
+                } else if self.history_open {
+                    self.history_open = false;
+                } else if self.reader.show_saved {
+                    self.reader.show_saved = false;
                 } else if matches!(self.assistant_state, AssistantState::Speaking) {
                     self.ptt_active = false;
                     let _ = self.send(Command::StopSpeaking);
-                } else if self.streaming {
-                    let _ = self.send(Command::CancelTurn);
-                } else if self.voice_listening {
-                    let _ = self.send(Command::CancelListening);
+                } else if self.streaming
+                    || self.capture_in_progress
+                    || self.reader.busy
+                    || self.voice_listening
+                {
+                    if self.streaming {
+                        let _ = self.send(Command::CancelTurn);
+                    } else if self.voice_listening {
+                        let _ = self.send(Command::CancelListening);
+                    }
                 } else if self.banner.is_some() {
                     self.banner = None;
+                } else if self.view != View::Companion {
+                    self.view = View::Companion;
                 }
                 Task::none()
             }
@@ -744,12 +999,11 @@ impl App {
                 self.ptt_active = false;
                 Task::none()
             }
-            Message::ComposerChanged(value) => {
-                self.composer = value;
+            Message::ComposerAction(action) => {
+                self.composer.perform(action);
                 Task::none()
             }
-            Message::ComposerSubmit => self.submit_message(false),
-            Message::HomeSubmit => self.submit_message(true),
+            Message::ComposerSubmit => self.submit_message(),
             Message::NewChat => {
                 if self.streaming {
                     self.set_banner(
@@ -758,7 +1012,9 @@ impl App {
                     );
                     return Task::none();
                 }
-                self.view = View::Chat;
+                self.view = View::Companion;
+                self.history_open = false;
+                self.active_workflow = None;
                 self.chat_error = None;
                 let _ = self.send(Command::NewConversation);
                 Task::none()
@@ -771,7 +1027,9 @@ impl App {
                     );
                     return Task::none();
                 }
-                self.view = View::Chat;
+                self.view = View::Companion;
+                self.history_open = false;
+                self.active_workflow = None;
                 self.chat_error = None;
                 let _ = self.send(Command::LoadConversation(id));
                 Task::none()
@@ -832,15 +1090,22 @@ impl App {
                 let _ = self.send(Command::CancelTurn);
                 Task::none()
             }
-            Message::UseSuggestion(text) => {
-                self.composer = text;
-                self.view = View::Chat;
+            Message::CopyText(text) => iced::clipboard::write(text),
+            Message::QuickAction(action) => self.quick_action(action),
+            Message::ClearWorkflow => {
+                self.active_workflow = None;
                 Task::none()
             }
-            Message::CopyText(text) => iced::clipboard::write(text),
+            Message::StartCapture => self.start_region_capture(),
+            Message::CaptureOverlayReady => {
+                if self.capture_in_progress {
+                    let _ = self.send(Command::CaptureRegion);
+                }
+                Task::none()
+            }
             Message::FocusSearch => {
-                self.view = View::Chat;
-                text_input::focus::<Message>(SEARCH_INPUT_ID)
+                self.history_open = true;
+                text_input::focus(SEARCH_INPUT_ID)
             }
             Message::BaseUrlChanged(value) => {
                 self.form_base_url = value;
@@ -991,6 +1256,7 @@ impl App {
                 Task::none()
             }
             Message::ReaderOpenFilePicker => {
+                self.reader.show_saved = false;
                 let start = self
                     .reader
                     .selected
@@ -1045,6 +1311,7 @@ impl App {
                 if path.is_file() && is_image_path(&path) {
                     self.reader.file_picker = None;
                     self.reader.error = None;
+                    self.reader.show_saved = false;
                     self.view = View::Reader;
                     let _ = self.send(Command::ImportImage(path.to_string_lossy().to_string()));
                 } else if path.is_dir() {
@@ -1060,11 +1327,7 @@ impl App {
                 self.reader.file_picker = None;
                 Task::none()
             }
-            Message::ReaderCaptureScreen => {
-                self.reader.error = None;
-                let _ = self.send(Command::CaptureScreen);
-                Task::none()
-            }
+            Message::ReaderCaptureScreen => self.start_region_capture(),
             Message::ReaderRunOcr => {
                 self.reader.error = None;
                 if let Some(selected) = &self.reader.selected {
@@ -1076,6 +1339,8 @@ impl App {
             }
             Message::ReaderSelectSaved(id) => {
                 self.reader.error = None;
+                self.reader.show_saved = false;
+                self.view = View::Reader;
                 let _ = self.send(Command::GetExtraction(id));
                 Task::none()
             }
@@ -1093,6 +1358,28 @@ impl App {
             }
             Message::ReaderTogglePreview => {
                 self.reader.show_preview = !self.reader.show_preview;
+                Task::none()
+            }
+            Message::ReaderToggleSaved => {
+                self.reader.show_saved = !self.reader.show_saved;
+                Task::none()
+            }
+            Message::ReaderZoomIn => {
+                if let Some(doc) = self.reader.selected.as_mut() {
+                    doc.zoom = (doc.zoom + 0.25).min(3.0);
+                }
+                Task::none()
+            }
+            Message::ReaderZoomOut => {
+                if let Some(doc) = self.reader.selected.as_mut() {
+                    doc.zoom = (doc.zoom - 0.25).max(0.5);
+                }
+                Task::none()
+            }
+            Message::ReaderZoomReset => {
+                if let Some(doc) = self.reader.selected.as_mut() {
+                    doc.zoom = 1.0;
+                }
                 Task::none()
             }
             Message::ReaderSave => {
@@ -1131,7 +1418,8 @@ impl App {
                     return Task::none();
                 }
                 self.reader.error = None;
-                self.view = View::Chat;
+                self.reader.show_saved = false;
+                self.view = View::Companion;
                 let _ = self.send(Command::SendExtraction {
                     id,
                     mode: self.reader.mode,
@@ -1159,7 +1447,33 @@ impl App {
         }
     }
 
-    fn submit_message(&mut self, from_home: bool) -> Task<Message> {
+    fn quick_action(&mut self, action: QuickAction) -> Task<Message> {
+        match action {
+            QuickAction::Ask => {
+                self.view = View::Companion;
+                self.active_workflow = None;
+                self.history_open = false;
+                Task::none()
+            }
+            QuickAction::CaptureRead => self.start_region_capture(),
+            _ => {
+                if let Some(mode) = action.reader_mode() {
+                    if self.reader.selected.is_some() {
+                        self.reader.mode = mode;
+                        self.reader.show_saved = false;
+                        self.view = View::Reader;
+                        self.history_open = false;
+                    } else {
+                        self.active_workflow = Some(action);
+                        self.view = View::Companion;
+                    }
+                }
+                Task::none()
+            }
+        }
+    }
+
+    fn submit_message(&mut self) -> Task<Message> {
         if self.streaming {
             self.set_banner(
                 BannerKind::Warning,
@@ -1167,18 +1481,109 @@ impl App {
             );
             return Task::none();
         }
-        let text = self.composer.trim().to_string();
+        let text = self.composer.text().trim().to_string();
         if text.is_empty() {
             return Task::none();
         }
-        self.composer.clear();
-        self.view = View::Chat;
+        self.composer = text_editor::Content::new();
+        let outgoing = match self.active_workflow.take() {
+            Some(action) => match action.instruction() {
+                Some(instruction) => format!("{instruction}\n\n{text}"),
+                None => text,
+            },
+            None => text,
+        };
+        self.view = View::Companion;
+        self.history_open = false;
         self.chat_error = None;
-        if from_home {
-            self.view = View::Chat;
-        }
-        let _ = self.send(Command::SendMessage(text));
+        let _ = self.send(Command::SendMessage(outgoing));
         Self::scroll_chat()
+    }
+
+    fn on_window_event(&mut self, id: window::Id, event: window::Event) -> Task<Message> {
+        self.window_id = Some(id);
+        match event {
+            window::Event::Resized(size) => {
+                self.window_size = size;
+                self.narrow = size.width < EXPANDED_BREAKPOINT;
+                if self.bootstrapped {
+                    let width = (size.width.round() as i64)
+                        .clamp(MIN_WIDTH as i64, MAX_WIDTH as i64)
+                        as u32;
+                    let height = (size.height.round() as i64)
+                        .clamp(MIN_HEIGHT as i64, MAX_HEIGHT as i64)
+                        as u32;
+                    if width != self.preferences.width || height != self.preferences.height {
+                        self.preferences.width = width;
+                        self.preferences.height = height;
+                        self.geometry_dirty = true;
+                    }
+                }
+                Task::none()
+            }
+            window::Event::Moved(point) => {
+                if self.bootstrapped {
+                    let x = point.x.round() as i32;
+                    let y = point.y.round() as i32;
+                    if self.preferences.x != Some(x) || self.preferences.y != Some(y) {
+                        self.preferences.x = Some(x);
+                        self.preferences.y = Some(y);
+                        self.geometry_dirty = true;
+                    }
+                }
+                Task::none()
+            }
+            window::Event::FileDropped(path) => {
+                if is_image_path(&path) && path.is_file() {
+                    self.view = View::Reader;
+                    self.reader.error = None;
+                    self.reader.show_saved = false;
+                    if let Some(picker) = self.reader.file_picker.as_mut() {
+                        picker.navigate(path.parent().unwrap_or(&picker.dir).to_path_buf());
+                    }
+                    self.reader.file_picker = None;
+                    let _ = self.send(Command::ImportImage(path.to_string_lossy().to_string()));
+                } else {
+                    self.set_banner(
+                        BannerKind::Warning,
+                        "Drop a PNG, JPEG, WEBP or BMP image to import it in Reader.",
+                    );
+                }
+                Task::none()
+            }
+            window::Event::CloseRequested => {
+                self.persist_preferences();
+                Task::none()
+            }
+            _ => Task::none(),
+        }
+    }
+
+    fn handle_hotkey(&mut self, action: HotkeyAction) -> Task<Message> {
+        match action {
+            HotkeyAction::ToggleWindow => {
+                #[cfg(target_os = "windows")]
+                {
+                    if larpy_platform::toggle_own_window_visibility() {
+                        return Task::none();
+                    }
+                }
+                self.window_hidden = !self.window_hidden;
+                if let Some(id) = self.window_id {
+                    if self.window_hidden {
+                        window::change_mode(id, window::Mode::Hidden)
+                    } else {
+                        Task::batch([
+                            window::change_mode(id, window::Mode::Windowed),
+                            window::gain_focus(id),
+                        ])
+                    }
+                } else {
+                    Task::none()
+                }
+            }
+            HotkeyAction::QuickCapture => self.start_region_capture(),
+        }
     }
 
     fn on_tick(&mut self) -> Task<Message> {
@@ -1189,8 +1594,11 @@ impl App {
         let events = self.backend.drain_events();
         let mut tasks: Vec<Task<Message>> = Vec::new();
         for event in events {
-            let task = self.handle_backend_event(event);
-            tasks.push(task);
+            tasks.push(self.handle_backend_event(event));
+        }
+        let hotkey_actions = self.hotkeys.drain();
+        for action in hotkey_actions {
+            tasks.push(self.handle_hotkey(action));
         }
         if self.geometry_dirty && self.tick_count.wrapping_rem(60) == 0 {
             self.geometry_dirty = false;
@@ -1373,7 +1781,9 @@ impl App {
                         };
                         self.set_banner(
                             BannerKind::Info,
-                            format!("Connection verified with a real completion ({model}, {latency_ms} ms)."),
+                            format!(
+                                "Connection verified with a real completion ({model}, {latency_ms} ms)."
+                            ),
                         );
                     }
                     Err(error) => {
@@ -1409,11 +1819,8 @@ impl App {
                         ),
                     );
                     self.discovered_models = models;
-                    if !model.is_empty() {
-                        // Keep the user's typed model; only update if empty.
-                        if self.form_model.trim().is_empty() {
-                            self.form_model = model;
-                        }
+                    if !model.is_empty() && self.form_model.trim().is_empty() {
+                        self.form_model = model;
                     }
                 }
                 Task::none()
@@ -1477,13 +1884,10 @@ impl App {
                 Task::none()
             }
             UiEvent::ReaderUpdated(snapshot) => {
-                if self.reader.selected.is_some() {
-                    let selected_id = self.reader.selected.as_ref().map(|doc| doc.record.id);
-                    if let Some(id) = selected_id {
-                        if !snapshot.summaries.iter().any(|summary| summary.id == id) {
-                            self.reader.selected = None;
-                            self.reader.editor = text_editor::Content::new();
-                        }
+                if let Some(id) = self.reader.selected.as_ref().map(|doc| doc.record.id) {
+                    if !snapshot.summaries.iter().any(|summary| summary.id == id) {
+                        self.reader.selected = None;
+                        self.reader.editor = text_editor::Content::new();
                     }
                 }
                 self.reader.capabilities = Some(snapshot.clone());
@@ -1491,8 +1895,20 @@ impl App {
                 Task::none()
             }
             UiEvent::ReaderDocument(payload) => {
+                let mut tasks = Vec::new();
+                if self.capture_in_progress {
+                    self.capture_in_progress = false;
+                    self.view = View::Reader;
+                    self.history_open = false;
+                    self.reader.show_saved = false;
+                    tasks.push(self.restore_window_task());
+                }
                 self.apply_reader_document(*payload);
-                Task::none()
+                if tasks.is_empty() {
+                    Task::none()
+                } else {
+                    Task::batch(tasks)
+                }
             }
             UiEvent::ReaderDocumentDeleted(id) => {
                 if self.reader.selected.as_ref().map(|doc| doc.record.id) == Some(id) {
@@ -1500,6 +1916,24 @@ impl App {
                     self.reader.editor = text_editor::Content::new();
                 }
                 Task::none()
+            }
+            UiEvent::CaptureCancelled => {
+                let mut tasks = Vec::new();
+                if self.capture_in_progress {
+                    self.capture_in_progress = false;
+                    tasks.push(self.restore_window_task());
+                    self.set_banner(BannerKind::Info, "Screen capture cancelled.");
+                }
+                if self.view == View::Reader && self.reader.selected.is_none() {
+                    // Stay in Reader so the user can import or try again.
+                } else if tasks.is_empty() {
+                    return Task::none();
+                }
+                if tasks.is_empty() {
+                    Task::none()
+                } else {
+                    Task::batch(tasks)
+                }
             }
             UiEvent::ReaderBusy(busy, label) => {
                 self.reader.busy = busy;
@@ -1510,11 +1944,22 @@ impl App {
                 Task::none()
             }
             UiEvent::ReaderError(message) => {
+                let mut tasks = Vec::new();
+                if self.capture_in_progress {
+                    self.capture_in_progress = false;
+                    self.view = View::Reader;
+                    self.history_open = false;
+                    tasks.push(self.restore_window_task());
+                }
                 self.reader.error = Some(message.clone());
                 if self.view != View::Reader {
                     self.set_banner(BannerKind::Error, message);
                 }
-                Task::none()
+                if tasks.is_empty() {
+                    Task::none()
+                } else {
+                    Task::batch(tasks)
+                }
             }
             UiEvent::VoiceListeningStarted => {
                 self.voice_listening = true;
@@ -1534,11 +1979,11 @@ impl App {
                 self.voice_listening = false;
                 self.ptt_active = false;
                 if auto_sent {
-                    self.view = View::Chat;
+                    self.view = View::Companion;
                     self.set_banner(BannerKind::Info, "Voice transcript sent to the model.");
                 } else {
-                    self.composer = text;
-                    self.view = View::Chat;
+                    self.composer = text_editor::Content::with_text(&text);
+                    self.view = View::Companion;
                     self.set_banner(
                         BannerKind::Info,
                         "Transcript ready in the composer — review and press Enter to send.",
@@ -1565,6 +2010,11 @@ impl App {
 
     fn apply_reader_document(&mut self, payload: ReaderDocumentPayload) {
         let markdown = payload.record.markdown.clone();
+        let preview_size = payload
+            .preview_png
+            .as_ref()
+            .and_then(|bytes| ::image::load_from_memory(bytes).ok())
+            .map(|decoded| (decoded.width(), decoded.height()));
         let preview_handle = payload.preview_png.map(image::Handle::from_bytes);
         let same_document = self
             .reader
@@ -1572,6 +2022,15 @@ impl App {
             .as_ref()
             .map(|doc| doc.record.id == payload.record.id)
             .unwrap_or(false);
+        let previous_zoom = if same_document {
+            self.reader
+                .selected
+                .as_ref()
+                .map(|doc| doc.zoom)
+                .unwrap_or(1.0)
+        } else {
+            1.0
+        };
         if !same_document {
             self.reader.mode = ReaderMode::Explain;
             self.reader.question.clear();
@@ -1581,6 +2040,8 @@ impl App {
         self.reader.selected = Some(ReaderDocumentUi {
             record: payload.record,
             preview_handle,
+            preview_size,
+            zoom: previous_zoom,
         });
         self.reader.error = None;
     }

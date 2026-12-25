@@ -35,19 +35,19 @@ pub fn detect_with(
     #[cfg(target_os = "windows")]
     {
         let _ = (env, proc_version, wslg_mount, x11_dir);
-        return PlatformInfo {
+        PlatformInfo {
             platform: "windows".into(),
             is_wsl: false,
             wslg: false,
             display_server: "windows".into(),
             environment_label: "Windows".into(),
             notes: vec![
-                "Native Windows screen capture and OS credential storage are used when available."
+                "Native Windows region/full-screen capture and Windows Credential Manager are used when available."
                     .into(),
-                "Global show/hide hotkey is not yet wired in the Rust build; use in-app shortcuts while focused."
+                "Native Windows global hotkeys are available for the main window when registration succeeds; in-app shortcuts also work while focused."
                     .into(),
             ],
-        };
+        }
     }
     #[cfg(any(
         target_os = "linux",

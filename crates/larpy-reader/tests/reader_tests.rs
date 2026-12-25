@@ -258,7 +258,7 @@ async fn reader_service_import_ocr_edit_save_delete_roundtrip() {
         .map(|p| PathBuf::from(p).is_file())
         .unwrap_or(false));
     assert!(service.preview_for_record(&saved).unwrap().is_some());
-    assert!(service.capture_screen().is_err());
+    assert!(service.capture_region().is_err());
 
     let (content, source) = service
         .build_turn(record.id, ReaderMode::MathTutor, None)

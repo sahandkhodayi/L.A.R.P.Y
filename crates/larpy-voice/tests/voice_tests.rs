@@ -227,10 +227,11 @@ async fn unavailable_engines_fail_with_clear_errors_before_recording() {
     assert_eq!(log.cancelled.load(Ordering::SeqCst), 1);
 
     let (service, log) = build(true, false, false, "x", config.clone());
-    service.begin_listening().await.unwrap();
-    let error = service.end_listening().await.unwrap_err();
+    let error = service.begin_listening().await.unwrap_err();
     assert!(matches!(error, LarpyError::VoiceUnavailable(_)));
-    assert_eq!(log.stopped.load(Ordering::SeqCst), 1);
+    assert!(error.to_string().contains("stt unavailable"));
+    assert_eq!(log.started.load(Ordering::SeqCst), 0);
+    assert_eq!(log.stopped.load(Ordering::SeqCst), 0);
 
     let error = service.speak_reply("hello").await.unwrap_err();
     assert!(matches!(error, LarpyError::VoiceUnavailable(_)));

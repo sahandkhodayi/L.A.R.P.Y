@@ -64,7 +64,7 @@ pub enum Command {
         key: SecretString,
     },
     SavePreferences(AppPreferences),
-    CaptureScreen,
+    CaptureRegion,
     ImportImage(String),
     RunOcr(i64),
     SaveExtraction {
@@ -260,6 +260,7 @@ pub enum UiEvent {
     ReaderUpdated(ReaderSnapshot),
     ReaderDocument(Box<ReaderDocumentPayload>),
     ReaderDocumentDeleted(i64),
+    CaptureCancelled,
     ReaderBusy(bool, String),
     ReaderError(String),
     VoiceListeningStarted,
@@ -1008,7 +1009,7 @@ async fn run_backend(
                     Err(error) => shared.emit(UiEvent::ErrorBanner(error.to_string())),
                 }
             }
-            Command::CaptureScreen => {
+            Command::CaptureRegion => {
                 if shared.reader_busy.swap(true, Ordering::SeqCst) {
                     shared.emit(UiEvent::ReaderError(
                         "Reader is already busy with another operation.".into(),
@@ -1016,25 +1017,69 @@ async fn run_backend(
                     continue;
                 }
                 shared.set_busy_state();
-                shared.emit(UiEvent::ReaderBusy(true, "Capturing screen…".into()));
+                shared.emit(UiEvent::ReaderBusy(
+                    true,
+                    "Select a screen region (Esc to cancel)…".into(),
+                ));
                 let shared = shared.clone();
                 tokio::spawn(async move {
                     let reader = Arc::clone(&shared.reader);
-                    let result = tokio::task::spawn_blocking(move || reader.capture_screen()).await;
-                    shared.reader_busy.store(false, Ordering::SeqCst);
-                    shared.emit(UiEvent::ReaderBusy(false, String::new()));
+                    let result = tokio::task::spawn_blocking(move || reader.capture_region()).await;
                     match result {
-                        Ok(Ok(record)) => {
+                        Ok(Ok(Some(record))) => {
+                            let document_id = record.id;
                             let payload = shared.document_payload(record);
                             shared.emit(UiEvent::ReaderDocument(Box::new(payload)));
                             shared.reader_updated();
+
+                            if shared.reader_caps.ocr.available {
+                                shared.emit(UiEvent::ReaderBusy(
+                                    true,
+                                    "Extracting text & math with local OCR…".into(),
+                                ));
+                                match shared.reader.run_ocr(document_id).await {
+                                    Ok(updated) => {
+                                        let payload = shared.document_payload(updated);
+                                        shared.emit(UiEvent::ReaderDocument(Box::new(payload)));
+                                        shared.reader_updated();
+                                    }
+                                    Err(error) => {
+                                        shared.emit(UiEvent::ReaderError(format!(
+                                            "Local OCR could not extract this crop: {error}. You can type or paste the text manually."
+                                        )));
+                                        shared.reader_updated();
+                                    }
+                                }
+                            } else {
+                                shared.emit(UiEvent::Notice(format!(
+                                    "Local OCR is unavailable ({}). The captured crop opened in Reader — type or paste the text manually.",
+                                    shared
+                                        .reader_caps
+                                        .ocr
+                                        .reason
+                                        .clone()
+                                        .unwrap_or_else(|| "no local OCR engine installed".into())
+                                )));
+                            }
+                            shared.reader_busy.store(false, Ordering::SeqCst);
+                            shared.emit(UiEvent::ReaderBusy(false, String::new()));
+                            shared.finish_work();
+                        }
+                        Ok(Ok(None)) => {
+                            shared.reader_busy.store(false, Ordering::SeqCst);
+                            shared.emit(UiEvent::ReaderBusy(false, String::new()));
+                            shared.emit(UiEvent::CaptureCancelled);
                             shared.finish_work();
                         }
                         Ok(Err(error)) => {
+                            shared.reader_busy.store(false, Ordering::SeqCst);
+                            shared.emit(UiEvent::ReaderBusy(false, String::new()));
                             shared.emit(UiEvent::ReaderError(error.to_string()));
                             shared.state.set(AssistantState::Error);
                         }
                         Err(error) => {
+                            shared.reader_busy.store(false, Ordering::SeqCst);
+                            shared.emit(UiEvent::ReaderBusy(false, String::new()));
                             shared.emit(UiEvent::ReaderError(format!(
                                 "Screen capture task failed: {error}"
                             )));

@@ -2,7 +2,9 @@ use std::collections::HashMap;
 
 use larpy_core::config::SecretString;
 use larpy_core::secrets::SecretStore;
+#[cfg(not(target_os = "windows"))]
 use larpy_platform::info::{detect_display_server, detect_is_wsl, detect_with};
+#[cfg(not(target_os = "windows"))]
 use larpy_platform::screen::capture_with_path;
 use larpy_platform::secrets::{resolve_startup_api_key, KeyringSecretStore, MemorySecretStore};
 use larpy_platform::{open_external_url, validate_external_url};
@@ -14,6 +16,7 @@ fn env(pairs: &[(&str, &str)]) -> HashMap<String, String> {
         .collect()
 }
 
+#[cfg(not(target_os = "windows"))]
 #[test]
 fn wsl_and_display_detection_match_expected_environments() {
     assert!(detect_is_wsl(&env(&[("WSL_DISTRO_NAME", "Ubuntu")]), None));
@@ -73,6 +76,7 @@ fn external_url_validation_only_allows_safe_http_links() {
     assert!(open_external_url("javascript:alert(1)").is_err());
 }
 
+#[cfg(not(target_os = "windows"))]
 #[test]
 fn screen_capture_without_tools_fails_clearly() {
     let temp = std::env::temp_dir().join(format!("larpy-capture-test-{}", std::process::id()));

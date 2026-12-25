@@ -365,7 +365,9 @@ fn dotenv_loader_matches_python_behavior() {
 fn preferences_validate_and_import_legacy_desktop_json() {
     let defaults = AppPreferences::default();
     assert_eq!(defaults.theme, "midnight");
-    assert_eq!(defaults.width, 1080);
+    assert_eq!(defaults.width, 420);
+    assert_eq!(defaults.height, 640);
+    assert!(defaults.compact);
     assert!(!defaults.voice_consent);
 
     let legacy = r#"{
@@ -389,8 +391,8 @@ fn preferences_validate_and_import_legacy_desktop_json() {
     let invalid = AppPreferences::from_json_str(
         r#"{"width": 10, "height": 99999, "theme": "neon", "tts_rate": "fast", "stt_language": "bad language!", "voice_input_engine": "bogus"}"#,
     );
-    assert_eq!(invalid.width, 1080);
-    assert_eq!(invalid.height, 720);
+    assert_eq!(invalid.width, 420);
+    assert_eq!(invalid.height, 640);
     assert_eq!(invalid.theme, "midnight");
     assert_eq!(invalid.tts_rate, 1.0);
     assert_eq!(invalid.stt_language, "en-US");

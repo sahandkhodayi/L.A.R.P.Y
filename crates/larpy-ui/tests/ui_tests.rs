@@ -5,7 +5,8 @@ use std::path::Path;
 use chrono::{TimeZone, Utc};
 use larpy_core::state::{AssistantState, StateMachine};
 use larpy_ui::app::{
-    category_label, format_timestamp, is_image_path, ConnectionStatus, FilePicker, View,
+    category_label, format_timestamp, is_image_path, ConnectionStatus, FilePicker, QuickAction,
+    View,
 };
 use larpy_ui::markdown::{parse_markdown, plain_preview, MdBlock};
 use larpy_ui::mascot::{blink_openness, state_focus_color};
@@ -49,13 +50,48 @@ fn provider_error_categories_have_user_facing_labels() {
 
 #[test]
 fn view_navigation_metadata_is_complete() {
-    assert_eq!(View::Home.label(), "Home");
-    assert_eq!(View::Chat.label(), "Chat");
+    assert_eq!(View::Companion.label(), "Assistant");
     assert_eq!(View::Reader.label(), "Reader");
     assert_eq!(View::Settings.label(), "Settings");
-    for view in [View::Home, View::Chat, View::Reader, View::Settings] {
+    for view in [View::Companion, View::Reader, View::Settings] {
         assert!(!view.glyph().is_empty());
     }
+}
+
+#[test]
+fn quick_actions_cover_companion_workflows() {
+    let labels: Vec<&str> = QuickAction::ALL
+        .iter()
+        .map(|action| action.label())
+        .collect();
+    for expected in [
+        "Ask L.A.R.P.Y.",
+        "Capture & Read",
+        "Math Tutor",
+        "Explain",
+        "Summarize",
+        "Study / Quiz",
+    ] {
+        assert!(
+            labels.contains(&expected),
+            "missing {expected:?}: {labels:?}"
+        );
+    }
+    assert_eq!(
+        QuickAction::Explain.reader_mode(),
+        Some(larpy_core::models::ReaderMode::Explain)
+    );
+    assert_eq!(
+        QuickAction::Summarize.reader_mode(),
+        Some(larpy_core::models::ReaderMode::Notes)
+    );
+    assert_eq!(
+        QuickAction::StudyQuiz.reader_mode(),
+        Some(larpy_core::models::ReaderMode::Quiz)
+    );
+    assert_eq!(QuickAction::CaptureRead.reader_mode(), None);
+    assert!(QuickAction::Explain.instruction().is_some());
+    assert!(QuickAction::CaptureRead.instruction().is_none());
 }
 
 #[test]

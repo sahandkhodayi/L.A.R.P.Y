@@ -1,7 +1,7 @@
 //! L.A.R.P.Y. visual design tokens, theme presets and shared widget styles.
 
 use iced::theme::Palette;
-use iced::widget::{button, container, text_input};
+use iced::widget::{button, container, text_editor, text_input};
 use iced::{Background, Border, Color, Shadow, Theme};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,36 +89,36 @@ fn ca(hex: u32, alpha: f32) -> Color {
 pub fn tokens(preset: ThemePreset) -> Tokens {
     match preset {
         ThemePreset::Midnight => Tokens {
-            bg: c(0x070b0f),
-            surface0: c(0x0a1016),
-            surface1: c(0x0e161d),
-            surface2: c(0x131e27),
-            surface3: c(0x192731),
-            surface_hover: c(0x1c2c38),
-            input_bg: c(0x0a1218),
-            border: ca(0xa4c0d0, 0.10),
-            border_strong: ca(0xa4c0d0, 0.19),
-            border_accent: ca(0x4fd8c8, 0.38),
-            text: c(0xe9f0f4),
-            text_soft: c(0xb7c6d0),
-            muted: c(0x8496a3),
-            faint: c(0x5b6c78),
+            bg: c(0x090d12),
+            surface0: c(0x0c1117),
+            surface1: c(0x101720),
+            surface2: c(0x16202b),
+            surface3: c(0x1d2a37),
+            surface_hover: c(0x22323f),
+            input_bg: c(0x0b1118),
+            border: ca(0xa9c4d4, 0.09),
+            border_strong: ca(0xa9c4d4, 0.18),
+            border_accent: ca(0x4fd8c8, 0.42),
+            text: c(0xedf4f7),
+            text_soft: c(0xbccbd4),
+            muted: c(0x8799a6),
+            faint: c(0x5d6f7c),
             accent: c(0x4fd8c8),
-            accent_strong: c(0x2cc3b3),
-            accent_soft: c(0xa8f4ec),
+            accent_strong: c(0x2fc8b8),
+            accent_soft: c(0xb2f5ee),
             accent_dim: ca(0x4fd8c8, 0.10),
-            accent_dim_strong: ca(0x4fd8c8, 0.18),
-            blue: c(0x8ab4ff),
-            blue_dim: ca(0x8ab4ff, 0.11),
-            amber: c(0xe6b566),
-            amber_dim: ca(0xe6b566, 0.11),
-            success: c(0x57d68d),
-            success_dim: ca(0x57d68d, 0.10),
-            error: c(0xf2788a),
-            error_dim: ca(0xf2788a, 0.11),
-            user_accent: c(0x8ab4ff),
-            user_dim: ca(0x8ab4ff, 0.085),
-            code_bg: c(0x070d12),
+            accent_dim_strong: ca(0x4fd8c8, 0.19),
+            blue: c(0x8db6ff),
+            blue_dim: ca(0x8db6ff, 0.12),
+            amber: c(0xe8b96b),
+            amber_dim: ca(0xe8b96b, 0.12),
+            success: c(0x5edb96),
+            success_dim: ca(0x5edb96, 0.11),
+            error: c(0xf47d8d),
+            error_dim: ca(0xf47d8d, 0.12),
+            user_accent: c(0x93baff),
+            user_dim: ca(0x8db6ff, 0.10),
+            code_bg: c(0x070c11),
         },
         ThemePreset::Phosphor => Tokens {
             bg: c(0x040906),
@@ -297,7 +297,7 @@ pub fn button_style(
             background: Some(Background::Color(background)),
             text_color: if disabled { tokens.faint } else { text_color },
             border: Border {
-                radius: 7.0.into(),
+                radius: 8.0.into(),
                 width: 1.0,
                 color: if disabled {
                     tokens.border
@@ -339,7 +339,32 @@ pub fn text_input_style(
         text_input::Style {
             background: Background::Color(tokens.input_bg),
             border: Border {
-                radius: 7.0.into(),
+                radius: 8.0.into(),
+                width: 1.0,
+                color: border_color,
+            },
+            icon: tokens.muted,
+            placeholder: tokens.faint,
+            value: tokens.text,
+            selection: tokens.accent_dim_strong,
+        }
+    }
+}
+
+pub fn text_editor_style(
+    tokens: Tokens,
+) -> impl Fn(&Theme, text_editor::Status) -> text_editor::Style + 'static {
+    move |_theme, status| {
+        let border_color = match status {
+            text_editor::Status::Focused => tokens.border_accent,
+            text_editor::Status::Hovered => tokens.border_strong,
+            text_editor::Status::Active => tokens.border,
+            text_editor::Status::Disabled => tokens.border,
+        };
+        text_editor::Style {
+            background: Background::Color(tokens.input_bg),
+            border: Border {
+                radius: 9.0.into(),
                 width: 1.0,
                 color: border_color,
             },

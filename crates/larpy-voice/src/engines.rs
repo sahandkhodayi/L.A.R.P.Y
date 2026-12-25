@@ -20,6 +20,7 @@ use crate::types::{
 };
 
 const VOICE_INSTALL_HINT: &str = "pip install -e \".[voice]\" (faster-whisper CPU-only)";
+#[cfg(not(target_os = "windows"))]
 const TTS_INSTALL_HINT_LINUX: &str =
     "Install a local speech engine such as espeak-ng or speech-dispatcher (spd-say).";
 
@@ -432,7 +433,7 @@ struct SynthEngine {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[allow(dead_code)]
 enum SynthKind {
     WindowsSapi,
     Espeak,
@@ -1080,19 +1081,20 @@ mod windows_recorder {
         let error_message: Arc<StdMutex<Option<String>>> = Arc::new(StdMutex::new(None));
         let err_fn = {
             let error_message = Arc::clone(&error_message);
-            move |error| {
+            move |error: cpal::StreamError| {
                 if let Ok(mut slot) = error_message.lock() {
                     *slot = Some(error.to_string());
                 }
             }
         };
+        let stream_config: cpal::StreamConfig = config.clone().into();
         let stream_result: Result<cpal::Stream, cpal::BuildStreamError> = match config
             .sample_format()
         {
             cpal::SampleFormat::F32 => {
                 let buffer = Arc::clone(&samples);
                 device.build_input_stream(
-                    &config.into(),
+                    &stream_config,
                     move |data: &[f32], _| {
                         if let Ok(mut stored) = buffer.lock() {
                             stored.extend_from_slice(data);
@@ -1105,7 +1107,7 @@ mod windows_recorder {
             cpal::SampleFormat::I16 => {
                 let buffer = Arc::clone(&samples);
                 device.build_input_stream(
-                    &config.into(),
+                    &stream_config,
                     move |data: &[i16], _| {
                         if let Ok(mut stored) = buffer.lock() {
                             stored.extend(data.iter().map(|s| f32::from(*s) / 32768.0));
@@ -1118,7 +1120,7 @@ mod windows_recorder {
             cpal::SampleFormat::U16 => {
                 let buffer = Arc::clone(&samples);
                 device.build_input_stream(
-                    &config.into(),
+                    &stream_config,
                     move |data: &[u16], _| {
                         if let Ok(mut stored) = buffer.lock() {
                             stored.extend(data.iter().map(|s| (f32::from(*s) - 32768.0) / 32768.0));
@@ -1131,7 +1133,7 @@ mod windows_recorder {
             cpal::SampleFormat::I32 => {
                 let buffer = Arc::clone(&samples);
                 device.build_input_stream(
-                    &config.into(),
+                    &stream_config,
                     move |data: &[i32], _| {
                         if let Ok(mut stored) = buffer.lock() {
                             stored.extend(data.iter().map(|s| *s as f32 / 2_147_483_648.0_f32));

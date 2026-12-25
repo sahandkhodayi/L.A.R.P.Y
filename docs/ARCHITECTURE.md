@@ -18,8 +18,7 @@ L.A.R.P.Y/
 ├── docs/                      # ADR, architecture, preserved legacy Python README
 ├── packaging/                 # Windows Inno Setup script, Linux .desktop file
 ├── scripts/                   # Packaging/launch helper scripts
-├── workers/                   # (embedded in crates) optional Python OCR/STT worker code
-└── tests/                     # Rust integration tests inside crates (`crates/*/tests`)
+└── crates/*/tests/            # Rust unit/integration tests (mocked APIs, no display)
 ```
 
 The legacy Python implementation remains in `src/larpy`, `api/`, `index.html`
@@ -126,7 +125,7 @@ data, reopen persistence, CRUD/search escaping and preferences import.
   layout engine; raw LaTeX remains editable and preserved for the model.
 - Screen capture: Windows uses PowerShell/System.Drawing for primary-screen
   capture; Linux desktop uses available `grim`/`gnome-screenshot`/`scrot`/
-  `import`. On WSLg screen capture is honestly reported unavailable because WSL
+  `maim`/`import`. On WSLg screen capture is honestly reported unavailable because WSL
   cannot reliably capture Windows-host applications; image import always works.
 
 ## Voice subsystem
@@ -158,16 +157,44 @@ data, reopen persistence, CRUD/search escaping and preferences import.
   `WORKING` (progress dots), `ERROR` (X eyes + alert mark), `OFFLINE` (dimmed
   closed eyes + slash). Reduced motion freezes animations while keeping state
   poses distinct.
-- Views: Home command center, Chat workspace (history sidebar/search, streaming
-  messages, stop/cancel, copy), Reader (saved pages, preview, OCR, warnings,
-  edit/rendered preview, study modes, Ask), Settings (provider/API key entry,
-  honest connection diagnostics, model discovery, themes, reduced motion,
-  voice/consent/language/rate, data paths, shortcuts). A pure-Rust file picker
-  overlay is provided for image import, plus drag-and-drop.
-- Keyboard shortcuts: `Ctrl+N`, `Ctrl+K`, `Ctrl+1..4`, `Ctrl+,`,
-  `Ctrl+Shift+Space` (toggle push-to-talk while focused), `Esc`.
-- Responsive layout: below 940 logical px the sidebar collapses to a compact
-  top navigation bar and the Chat view shows a compact conversation list.
+- Views: compact floating Companion (default ~420×640, resizable, remembered
+  size/position, optional always-on-top, expanded ~920×700), Reader and
+  Settings. The Companion has a compact header (mascot/live state, new chat,
+  history overlay with search/rename/delete, Reader, Settings, expand,
+  minimize, close), streaming message stream with stop/cancel/copy, quick
+  actions (Ask, Capture & Read, Math Tutor, Explain, Summarize, Study/Quiz) and
+  a multiline composer. Reader covers region capture/image import, saved pages,
+  preview/zoom, local OCR progress, warnings, editable Markdown/LaTeX and
+  rendered preview, study modes and explicit Send to model. Settings covers
+  provider/API key entry, honest connection diagnostics, model discovery,
+  themes (explicit Midnight default), reduced motion, always-on-top, hotkeys,
+  voice/consent/language/rate, data paths and shortcuts. A pure-Rust file
+  picker overlay is provided for image import, plus drag-and-drop.
+- Screen capture: native Windows builds use a frozen virtual-desktop
+  (`SM_XVIRTUALSCREEN`/per-monitor-v2 DPI aware) GDI capture with a topmost
+  borderless selection overlay (drag rectangle, live dimensions, Esc/right-click
+  cancels, display-change aborts) and crop the selected region to a private
+  captures directory before opening it in Reader. Linux/Wayland uses
+  `slurp`+`grim`; X11 uses `scrot`, `maim` or ImageMagick `import`. WSLg reports capture
+  unavailable because it cannot capture Windows-host applications. Region
+  capture runs on a blocking worker, never the UI thread; after a successful
+  capture the crop opens in Reader and local OCR starts automatically when
+  available.
+- Window and hotkeys: the window persists size/position/always-on-top in local
+  SQLite preferences. Native Windows registers global show/hide
+  (`LARPY_HOTKEY`, default `Ctrl+Shift+Space`) and quick-capture
+  (`Ctrl+Shift+S`) via `RegisterHotKey` on a dedicated message thread; failures
+  surface warnings in Settings. Other platforms are inert there and use in-app
+  shortcuts.
+- Keyboard shortcuts: `Ctrl+N` new chat, `Ctrl+K` history/search, `Ctrl+1/2/3`
+  views, `Ctrl+,` Settings, `Ctrl+E` expand/compact, `Ctrl+Shift+S` quick
+  capture, `Ctrl+Shift+V` toggle push-to-talk while focused, `Esc` cancel/close,
+  `Enter` send, `Shift+Enter` newline.
+- Theme: explicit dark Midnight palette by default (`theme.rs` tokens), with
+  optional Phosphor and Amber presets. On Wayland/WSLg, `sctk-adwaita` may log a
+  one-shot `XDG Settings Portal` timeout for `color-scheme` while querying
+  client-side decoration colors; it is independent of L.A.R.P.Y.'s theme and
+  does not block startup.
 
 ## Tools and agent orchestration foundation
 
@@ -184,14 +211,13 @@ commands directly.
 ## Migration state
 
 The Rust application is the primary product. The existing Python code remains
-in the repository (including uncommitted workspace changes that must be
-preserved) and continues to run its own test suite. Python is used at runtime
-only by optional isolated OCR/STT workers; it is not required for ordinary
-chat, Reader preview/edit/save, settings, storage or the native UI.
+in the repository as a working reference until Rust parity is proven and
+continues to run its own test suite. Python is used at runtime only by optional
+isolated OCR/STT workers; it is not required for ordinary chat, Reader
+preview/edit/save, settings, storage or the native UI.
 
 The hosted web deployment/client architecture (`index.html`, `api/`,
 `render.yaml`, `requirements-api.txt`) and Python desktop shell are retired
 from the product path and must not be extended. They remain temporarily as
-reference artifacts for compatibility tests and because they contain
-uncommitted workspace changes; they are not loaded or referenced by the Rust
-app.
+reference artifacts for compatibility tests until parity is finalized; they
+are not loaded or referenced by the Rust app.

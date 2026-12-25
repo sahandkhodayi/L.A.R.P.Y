@@ -79,7 +79,7 @@ committed, logged, shown again in the UI, or written to SQLite/preferences.
 | `LARPY_DB_PATH` | `~/.larpy/larpy.db` | SQLite database (auto-migrates existing Python schema v1–v3 to v4 without data loss). |
 | `LARPY_REQUEST_TIMEOUT` | `60` | Request/idle timeout seconds (0 < t ≤ 600). |
 | `LARPY_SYSTEM_PROMPT` | built-in | Override system prompt (empty disables it). |
-| `LARPY_HOTKEY` | `Ctrl+Shift+Space` | In-app push-to-talk toggle shortcut documentation/config (global OS hook not yet in Rust build). |
+| `LARPY_HOTKEY` | `Ctrl+Shift+Space` | Global show/hide hotkey on native Windows; in-app shortcut hint elsewhere (global registration is Windows-only). |
 | `LARPY_PYTHON` | `python3`/`python` | Interpreter for optional Pix2Text OCR and faster-whisper workers. |
 | `LARPY_OCR_TIMEOUT` | `180` | Optional OCR worker timeout seconds. |
 | `LARPY_WHISPER_MODEL` | `base` | Local CPU faster-whisper model name. |
@@ -98,30 +98,48 @@ this session only. Headless/development environments can always use
 
 ## Native desktop experience
 
-- **Home / command center:** mascot with live assistant state, focused command
-  bar, quick actions, recent conversations, provider/system status, Reader and
-  voice availability cards.
-- **Chat workspace:** persistent conversations stored in SQLite, sidebar
-  conversation search (title + message contents), new/switch/rename/delete with
-  confirmation, streaming replies with Stop (`Esc`), copy actions, native
-  Markdown rendering with code blocks and LaTeX-to-Unicode math, partial replies
-  kept visible as `partial · not saved` and never persisted.
-- **Reader workspace:** import image (in-app native file picker or drag-and-drop
-  image onto window), local preview, optional local CPU OCR via the isolated
-  Python Pix2Text worker, warnings, editable Markdown/LaTeX, native rendered
-  preview, save/delete pages locally, study modes **Explain / Math Tutor /
-  Solve / Notes / Quiz / Ask**, and explicit **Send to model** (text only).
+- **Compact companion:** floating window defaulting to ~420×640 (resizable,
+  remembers size and position, optional Always on top, expanded ~920×700
+  toggle). Compact header shows the mascot, live assistant state, new chat,
+  history, Reader, Settings, expand, minimize and close.
+- **Conversation:** clean message stream with persistent SQLite conversations,
+  history overlay with search/new/switch/rename/delete, streaming replies with
+  Stop (`Esc`), copy actions, native Markdown rendering with code blocks and
+  LaTeX-to-Unicode math, partial replies kept visible as `partial · not saved`
+  and never persisted. Multiline composer (`Enter` send, `Shift+Enter` newline)
+  with Reader, Capture, Voice and Send/Stop controls.
+- **Quick actions:** Ask L.A.R.P.Y., Capture & Read, Math Tutor, Explain,
+  Summarize, Study / Quiz — each routes into the real chat/Reader workflow and
+  prompts for the instruction, rather than being a decorative shortcut.
+- **Reader workspace:** Capture & Read hides the window and opens a native
+  region selector (Windows frozen-desktop overlay; Linux `slurp`+`grim` /
+  `scrot` / `maim` / ImageMagick where installed; WSLg explains that host-app capture is
+  unavailable), or import an image (in-app native file picker or drag-and-drop
+  image onto the window). The crop opens in Reader, local OCR runs automatically
+  when the optional isolated Python Pix2Text worker is available, and the page
+  shows preview with zoom/Fit, OCR progress, confidence warnings, editable
+  Markdown/LaTeX and a rendered math preview. Manual editing always works when
+  OCR is unavailable. Save/delete pages locally and pick study modes **Explain /
+  Math Tutor / Solve / Summarize / Quiz / Ask**, then explicitly **Send to
+  model** — only the reviewed text is sent; images stay local.
 - **Settings:** provider base URL/model, API key input (write-only), real
   **Test connection** (tiny completion; only this shows Verified), **Discover
   models** (never claims verified connectivity), honest error categories with
-  `Retry-After`, themes Midnight/Phosphor/Amber, reduced motion, voice consent
-  & engines, TTS rate/voice/language, local data paths and shortcuts.
+  `Retry-After`, themes Midnight/Phosphor/Amber (explicit Midnight dark default),
+  reduce motion, Always on top, global-hotkey status/warnings, voice consent &
+  engines, TTS rate/voice/language, local data paths and shortcuts.
+- **Global hotkeys (Windows):** native `RegisterHotKey` handles show/hide
+  (`LARPY_HOTKEY`, default `Ctrl+Shift+Space`) and quick capture
+  (`Ctrl+Shift+S`), with in-use/invalid combinations surfaced in Settings.
+  Linux/WSLg and other platforms use in-app shortcuts while focused
+  (`Ctrl+Shift+V` push-to-talk, `Ctrl+Shift+S` capture).
 - **Accessibility & motion:** high-contrast dark themes, keyboard shortcuts,
   visible focus/borders, descriptive labels, reduced-motion mode that freezes
   mascot animation while preserving distinct state poses. Screen-reader
   semantics are limited by Iced 0.13 (see ADR-001).
-- **Responsive** layout: sidebar collapses below 940 px to a compact top bar;
-  Reader/Chat/Home panels adapt for narrow windows (min 680×540).
+- **Responsive** layout: starts compact (~420×640, minimum 360×480) with the
+  wider two-column Reader composition and roomier chat appearing above 740 px
+  (expanded ~920×700); history is an overlay drawer, not a persistent sidebar.
 
 ### Original character: Lark, the lantern-archivist
 
@@ -148,8 +166,9 @@ speaking, failures/offline), not decorative toggles. Artwork/icon files live in
 Voice is a separate replaceable subsystem (`crates/larpy-voice`). The
 TokenRouter configured route is **text-only**: raw audio is never sent to it.
 
-- Explicit push-to-talk only: hold the top-bar PTT button, click it quickly to
-  toggle, or use `Ctrl+Shift+Space` while the window is focused. No always-on
+- Explicit push-to-talk only: hold the composer Voice button, click it quickly
+  to toggle, or use `Ctrl+Shift+V` while the window is focused (the default
+  Windows global `Ctrl+Shift+Space` is reserved for show/hide). No always-on
   microphone or background recording.
 - First use requires explicit microphone consent via a disclosure modal; consent
   is stored in preferences and can be revoked in Settings.
@@ -188,11 +207,13 @@ validated on a native Windows machine.
   superscripts/subscripts, Greek letters, operators, `\text`, `\sum` limits…)
   to readable Unicode typography. Raw LaTeX stays editable and is sent to the
   model. This is not a full TeX/KaTeX layout engine (documented limitation).
-- WSLg cannot capture Windows-host windows; screen capture is disabled/reported
-  unavailable there. On Windows primary-screen capture uses native
-  PowerShell/System.Drawing; on Linux desktops available capture tools are
-  used. Image import always works. Region capture is not implemented in the
-  Rust build.
+- WSLg cannot capture Windows-host windows; screen capture is reported
+  unavailable there. On native Windows, capture uses a frozen-desktop region
+  selector (drag a rectangle; Esc/right-click cancels; multi-monitor/DPI-aware
+  Win32 GDI). On Linux desktops, region capture uses `slurp`+`grim` (Wayland)
+  or `scrot`/`maim`/ImageMagick `import` (X11) when installed. Image import always
+  works. Native Windows capture has not been runtime-tested in this Linux
+  environment.
 
 ## Windows packaging
 
@@ -222,8 +243,14 @@ WSLg notes and limitations:
 - WSLg displays Linux GUI windows on the Windows desktop; WSLg cannot capture
   arbitrary Windows-host application windows, so screen capture is marked
   unavailable there. Import an image or run L.A.R.P.Y. natively on Windows.
-- Global OS hotkey registration is not yet wired in the Rust build; in-app
-  shortcuts work while focused (`Ctrl+Shift+Space` toggles push-to-talk).
+- Global OS hotkey registration is Windows-only in this build; Linux/WSLg
+  uses in-app shortcuts while focused (`Ctrl+Shift+V` toggles push-to-talk,
+  `Ctrl+Shift+S` captures, `Ctrl+K` history).
+- On Wayland/WSLg, Iced's client-side decoration helper (`sctk-adwaita`) may
+  print `XDG Settings Portal did not return response in time: timeout: 100ms,
+  key: color-scheme`. This is a harmless one-shot decoration color query from
+  the Wayland backend (not L.A.R.P.Y.'s theme, which is the explicit Midnight
+  dark palette) and does not block startup or affect unrelated errors.
 - No GPU is required; tiny-skia renders on CPU via software. If forcing X11
   instead of Wayland on minimal images, `libxkbcommon-x11-0` may be needed.
 
@@ -235,7 +262,8 @@ WSLg notes and limitations:
   evaluation, spike evidence (Slint/Fontconfig build failure; Iced software
   renderer working in WSLg), trade-offs and accessibility/licensing notes.
 - [`docs/LEGACY_PYTHON_README.md`](docs/LEGACY_PYTHON_README.md) — preserved
-  legacy Python/Web/TUI documentation and existing uncommitted workspace notes.
+  legacy Python/Web/TUI documentation retained as reference while migration
+  continues.
 
 Crate layout:
 
@@ -291,19 +319,23 @@ frontend checks. CI uses mocked HTTP transports and requires no API key.
 - **Legacy web/Python files:** the hosted web deployment/client architecture
   (`index.html`, `api/`, `render.yaml`, `requirements-api.txt`) and the Python
   desktop shell are retired from the product path and must not be extended.
-  They are retained temporarily as reference artifacts for the existing Python
-  tests and because they contain uncommitted workspace changes; the Rust app
-  never loads them. The Python `--tui` remains available in the legacy package.
+  They are retained temporarily as working reference artifacts for the
+  existing Python tests until Rust parity is finalized; the Rust app never
+  loads them. The Python `--tui` remains available in the legacy package.
 - **Known limitations:**
   - Iced 0.13 screen-reader/accessibility semantics are limited (keyboard,
     contrast, focus and reduced-motion are provided).
   - Native math preview is a lightweight LaTeX-to-Unicode formatter, not full
     TeX/KaTeX layout.
-  - Screen capture is not yet wired to return a live capture of Windows-host
-    windows from WSLg; WSLg reports it unavailable honestly. Region selection is
-    not implemented in Rust.
-  - Global OS hotkey/tray/background startup are not yet implemented in Rust;
-    closing the window exits the app.
+  - Screen capture is unavailable from WSLg (it cannot capture Windows-host
+    windows) and reports that honestly. Native Windows region-capture overlay/
+    GDI paths and Windows global-hotkey registration still require native
+    Windows runtime verification; Linux region capture depends on installed
+    desktop tools.
+  - No system tray or background startup mode; closing the window exits the
+    app. Global show/hide and quick-capture hotkeys are registered with Win32
+    `RegisterHotKey` on native Windows; Linux/WSLg falls back to in-app
+    shortcuts while focused.
   - Real microphone/STT/TTS engines were not available in this WSLg environment
     (tests use mocks; UI reports unavailable); Windows-specific voice capture/
     System.Speech paths and native Windows execution must be validated on a

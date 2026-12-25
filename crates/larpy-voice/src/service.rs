@@ -140,6 +140,14 @@ impl VoiceService {
                     .unwrap_or_else(|| "Microphone recording is unavailable.".into()),
             ));
         }
+        let recognition_status = self.recognizer.status();
+        if !recognition_status.available {
+            return Err(LarpyError::VoiceUnavailable(
+                recognition_status
+                    .reason
+                    .unwrap_or_else(|| "Speech recognition is unavailable.".into()),
+            ));
+        }
         self.recorder.start().await
     }
 

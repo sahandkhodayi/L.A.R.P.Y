@@ -116,15 +116,35 @@ async fn cancellation_interrupts_an_inflight_stream() {
     let server = MockServer::start(response).await;
     let provider = make_provider(&server, 30_000);
     let cancel = CancellationToken::new();
-    let cancel_after = cancel.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(80)).await;
-        cancel_after.cancel();
-    });
+    let mut stream = provider.stream_chat(request(), cancel.clone());
+
+    // Wait for the first delta deterministically, then cancel while the
+    // provider is still open waiting for the next chunk.
+    let first = tokio::time::timeout(Duration::from_secs(10), stream.next())
+        .await
+        .expect("first SSE delta should arrive")
+        .expect("stream should yield")
+        .expect("first event should be a delta");
+    match first {
+        StreamEvent::TextDelta { text } => assert_eq!(text, "first"),
+        other => panic!("unexpected first event {other:?}"),
+    }
     let started = std::time::Instant::now();
-    let (text, _finish, error) = collect_stream(&provider, request(), cancel).await;
-    assert_eq!(text, vec!["first"]);
-    assert!(matches!(error, Some(LarpyError::Cancelled)));
+    cancel.cancel();
+    let next = tokio::time::timeout(Duration::from_secs(3), stream.next())
+        .await
+        .expect("cancellation should resolve promptly");
+    match next {
+        Some(Err(LarpyError::Cancelled)) => {}
+        Some(Ok(StreamEvent::TextDelta { text })) => {
+            panic!("unexpected delta after cancel: {text}")
+        }
+        Some(Ok(StreamEvent::StreamComplete { .. })) => {
+            panic!("stream completed instead of reporting cancellation")
+        }
+        Some(Err(other)) => panic!("unexpected error after cancel: {other:?}"),
+        None => panic!("stream ended without reporting cancellation"),
+    }
     assert!(started.elapsed() < Duration::from_secs(2));
 }
 
