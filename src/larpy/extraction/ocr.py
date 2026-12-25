@@ -117,7 +117,9 @@ class Pix2TextEngine:
 
     def begin_request(self) -> None:
         with self._process_lock:
-            self._cancel_requested.clear()
+            if self._cancel_requested.is_set():
+                self._cancel_requested.clear()
+                raise OcrError("Local OCR was cancelled.")
             self._request_active = True
 
     def end_request(self) -> None:
@@ -245,8 +247,6 @@ class Pix2TextEngine:
     def cancel(self) -> None:
         """Terminate the active OCR process, including a request not yet spawned."""
         with self._process_lock:
-            if not self._request_active:
-                return
             self._cancel_requested.set()
             process = self._active_process
         if process is not None:
@@ -302,9 +302,11 @@ class OcrService:
             raise OcrError("The image for OCR is no longer available. Capture or import it again.")
         begin_request = getattr(self._engine, "begin_request", None)
         end_request = getattr(self._engine, "end_request", None)
-        if callable(begin_request):
-            begin_request()
+        request_started = False
         try:
+            if callable(begin_request):
+                begin_request()
+                request_started = True
             raw_blocks = await asyncio.wait_for(
                 asyncio.to_thread(self._engine.recognize, path),
                 timeout=self._timeout,
@@ -323,7 +325,7 @@ class OcrService:
                 f"Local OCR failed ({type(exc).__name__}). Check the image and OCR installation."
             ) from exc
         finally:
-            if callable(end_request):
+            if request_started and callable(end_request):
                 end_request()
         formatted = format_ocr_blocks(
             raw_blocks,
