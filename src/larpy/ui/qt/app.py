@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import os
+import subprocess
 import sys
 import traceback
 from dataclasses import replace
@@ -325,6 +326,9 @@ class CompanionWindow(QMainWindow):
         self._snip_clipboard_sequence = 0
         self._snip_clipboard_changed = False
         self._snip_wait_ticks = 0
+        self._wsl_snip_sequence = 0
+        self._wsl_snip_timer: QTimer | None = None
+        self._wsl_snip_ticks = 0
 
         self.setWindowTitle("L.A.R.P.Y.")
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
@@ -695,13 +699,29 @@ class CompanionWindow(QMainWindow):
                 return
             extraction = result.get("extraction") or result
             self._set_reader_content(extraction)
+            if name in ("windows_snip_import", "capture"):
+                self._set_page("chat")
+                self._set_reader_status("Screenshot captured · extracting text locally…")
+                identifier = self._current_extraction_id
+                if identifier is not None:
+                    self._run_task("ocr", lambda: self.runtime.run_ocr(identifier))
             if name == "import":
                 self._set_reader_status("Image loaded · run local OCR")
             elif name in ("capture", "windows_snip_import"):
                 self._set_reader_status("Snapshot ready · run local OCR or edit the extracted text")
             elif name == "ocr":
                 self.ocr_button.setEnabled(True)
-                self._set_reader_status("OCR complete · review the extracted text")
+                self._set_reader_content(extraction)
+                extracted_text = str(extraction.get("markdown", "")).strip()
+                if extracted_text:
+                    self._pending_snapshot_text = extracted_text
+                    self.chat_page_add_bubble(
+                        "assistant",
+                        "Screenshot captured. I’ve read the text locally — ask me about it."
+                    )
+                    self._set_reader_status("Screenshot text is ready and will be included with your next message.")
+                else:
+                    self._set_reader_status("OCR complete · no text found. You can edit it in Snapshot.")
             else:
                 self._set_reader_status("Page saved locally")
         elif name == "send_reader":
@@ -1030,9 +1050,8 @@ class CompanionWindow(QMainWindow):
             self._run_task("import", lambda: self.runtime.import_image_path(path))
 
     def _capture_screen(self) -> None:
-        """Open the platform's native region selector from either Chat or Snapshot."""
-        self._set_page("reader")
-        self._set_reader_status("Choose a screen region. Press Esc to cancel.")
+        """Launch a real region snip and return the crop to the chat composer."""
+        self._set_reader_status("Select a region. Press Esc to cancel.")
         self.snapshot_button.setEnabled(False)
         self.capture_button.setEnabled(False)
 
@@ -1043,16 +1062,8 @@ class CompanionWindow(QMainWindow):
 
         is_wsl, _wslg = detect_wsl_environment(os.environ)
         if is_wsl:
-            self.snapshot_button.setEnabled(True)
-            self.capture_button.setEnabled(True)
-            QMessageBox.information(
-                self,
-                "Windows screen capture",
-                "This L.A.R.P.Y. session is running inside WSL. WSLg cannot capture "
-                "Windows desktop apps. Run L.A.R.P.Y. natively on Windows to use "
-                "the Windows Snipping Tool, or use Import to open a screenshot.",
-            )
-            self._set_reader_status("For Windows desktop capture, run the native Windows app.")
+            self.hide()
+            QTimer.singleShot(250, self._begin_wsl_windows_snip)
             return
 
         self.hide()
@@ -1062,6 +1073,94 @@ class CompanionWindow(QMainWindow):
                 "capture", lambda: self.runtime.capture_page(prefer_region=True)
             ),
         )
+
+    def _powershell(self, command: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["powershell.exe", "-NoProfile", "-STA", "-Command", command],
+            capture_output=True,
+            text=True,
+            timeout=8,
+            check=False,
+        )
+
+    def _begin_wsl_windows_snip(self) -> None:
+        """Use the Windows host snipper from WSL and bridge its clipboard image."""
+        try:
+            sequence_script = (
+                "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; "
+                "public static class LarpyClipboard { "
+                "[DllImport(\"user32.dll\")] public static extern uint GetClipboardSequenceNumber(); }'; "
+                "[LarpyClipboard]::GetClipboardSequenceNumber()"
+            )
+            result = self._powershell(sequence_script)
+            if result.returncode:
+                raise RuntimeError(result.stderr.strip() or "Could not read Windows clipboard.")
+            self._wsl_snip_sequence = int(result.stdout.strip().splitlines()[-1])
+            self._wsl_snip_ticks = 0
+            launch = self._powershell("Start-Process 'ms-screenclip:'")
+            if launch.returncode:
+                raise RuntimeError(launch.stderr.strip() or "Could not open Windows Snipping Tool.")
+            self._wsl_snip_timer = QTimer(self)
+            self._wsl_snip_timer.setInterval(350)
+            self._wsl_snip_timer.timeout.connect(self._poll_wsl_snip_clipboard)
+            self._wsl_snip_timer.start()
+        except Exception as exc:  # noqa: BLE001
+            self._restore_after_capture()
+            QMessageBox.warning(self, "Snapshot unavailable", str(exc))
+
+    def _poll_wsl_snip_clipboard(self) -> None:
+        self._wsl_snip_ticks += 1
+        sequence_script = (
+            "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; "
+            "public static class LarpyClipboard { "
+            "[DllImport(\"user32.dll\")] public static extern uint GetClipboardSequenceNumber(); }'; "
+            "[LarpyClipboard]::GetClipboardSequenceNumber()"
+        )
+        try:
+            result = self._powershell(sequence_script)
+            if result.returncode:
+                raise RuntimeError(result.stderr.strip() or "Could not read Windows clipboard.")
+            sequence = int(result.stdout.strip().splitlines()[-1])
+            if sequence != self._wsl_snip_sequence:
+                export_script = (
+                    "Add-Type -AssemblyName System.Windows.Forms; "
+                    "Add-Type -AssemblyName System.Drawing; "
+                    "$image=[Windows.Forms.Clipboard]::GetImage(); "
+                    "if ($null -ne $image) { "
+                    "$path=Join-Path $env:TEMP 'larpy-snapshot.png'; "
+                    "$image.Save($path,[Drawing.Imaging.ImageFormat]::Png); "
+                    "Write-Output $path }"
+                )
+                exported = self._powershell(export_script)
+                if exported.returncode:
+                    raise RuntimeError(exported.stderr.strip() or "Could not export screenshot.")
+                windows_path = exported.stdout.strip().splitlines()[-1]
+                converted = subprocess.run(
+                    ["wslpath", "-u", windows_path],
+                    capture_output=True, text=True, timeout=5, check=True,
+                )
+                image_path = converted.stdout.strip()
+                self._finish_wsl_snip()
+                self._run_task(
+                    "windows_snip_import",
+                    lambda: self.runtime.import_image_path(image_path),
+                )
+                return
+        except Exception as exc:  # noqa: BLE001
+            self._finish_wsl_snip()
+            self._set_reader_status(f"Snapshot failed: {exc}")
+            return
+
+        if self._wsl_snip_ticks >= 180:
+            self._finish_wsl_snip()
+            self._set_reader_status("No crop received. Press Snapshot and try again.")
+
+    def _finish_wsl_snip(self) -> None:
+        if self._wsl_snip_timer is not None:
+            self._wsl_snip_timer.stop()
+            self._wsl_snip_timer.deleteLater()
+            self._wsl_snip_timer = None
+        self._restore_after_capture()
 
     def _begin_windows_snip(self) -> None:
         """Invoke Win+Shift+S and wait for the selected image on the system clipboard."""
