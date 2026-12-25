@@ -24,7 +24,7 @@ DesktopRuntime (src/larpy/ui/desktop/controller.py)
        └─ SQLiteConversationStore
 ```
 
-The Qt UI never calls the TokenRouter endpoint itself. It calls the existing `DesktopRuntime` facade. The runtime keeps the provider client and synchronous SQLite connection on its own event-loop thread, while emitting stream events back to the Qt main thread. Blocking wrapper methods and local OCR/capture operations run from Qt workers rather than freezing the window.
+The Qt UI never calls the TokenRouter endpoint itself. It calls the existing `DesktopRuntime` facade. The runtime keeps the provider client and synchronous SQLite connection on its own event-loop thread, while emitting stream events back to the Qt main thread. Blocking wrapper methods and capture/import work run from Qt workers. On Linux/WSL, Pix2Text runs in a separate CPU-limited child process rather than an asyncio executor thread, so it can be killed without leaving native inference threads behind.
 
 ## Native UI
 
@@ -53,18 +53,17 @@ The default route is text-only. Reader screenshots are not uploaded. The UI show
 
 ## Reader and privacy
 
-Reader flow:
+Snapshot / Reader flow:
 
 1. User explicitly captures a screen region or imports an image.
-2. The image is copied to local app storage and previewed.
-3. Pix2Text can extract ordinary text and mathematical content locally when the optional `ocr` extra is present.
-4. OCR output and LaTeX are editable. Uncertain symbols should be corrected by the user.
-5. The user explicitly chooses Explain, Math Tutor, Solve, Notes, Quiz or Ask.
-6. Only the reviewed text and the selected instruction are sent to the configured text model.
+2. The crop is stored locally and shown as an attachment in Chat; capture never starts OCR automatically.
+3. The user chooses **Read text** to start local Pix2Text OCR when the optional `ocr` extra is present.
+4. On Linux/WSL, Pix2Text runs in a separate process with CPU thread limits and a 210-second hard timeout. **Cancel read** kills that process; closing the UI waits for Qt workers to finish before destroying their signal objects.
+5. OCR output and LaTeX are editable. Only reviewed/extracted text can be included in a subsequent chat message.
 
 The `ReaderService` and storage schema are reused; image bytes are not sent by the default route. OCR is optional because the Pix2Text/PyTorch stack is much larger than the normal app. The base Windows portable artifact currently does not bundle these ML dependencies. The interface must tell users that OCR is unavailable rather than pretend it ran.
 
-WSLg cannot capture Windows-host windows directly. The Qt Snapshot action launches the Windows Snipping Tool via a single PowerShell STA process running in a Qt worker thread. That process waits for a new clipboard image, exports the selected crop to a unique temporary PNG, converts its path with `wslpath`, and imports it locally. The Qt GUI thread is never blocked by clipboard polling. The window's geometry is saved before hiding and reapplied after remapping to prevent WSLg from re-centering it. Native Windows invokes Win+Shift+S directly. Captured crops appear as local image attachments in Chat. If Pix2Text is installed, OCR runs locally and the extracted text is included with the next user message; the screenshot itself is never sent to the text-only provider.
+WSLg cannot capture Windows-host windows directly. The Qt Snapshot action launches the Windows Snipping Tool via a single PowerShell STA process running in a Qt worker thread. That process waits for a new clipboard image, exports the selected crop to a unique temporary PNG, converts its path with `wslpath`, and imports it locally. The Qt GUI thread is never blocked by clipboard polling. The window's geometry is saved before hiding and reapplied after remapping to prevent WSLg from re-centering it. Native Windows invokes Win+Shift+S directly. Captured crops appear as local image attachments in Chat. OCR is optional and user-triggered with **Read text**. On Linux/WSL the model runs in a killable CPU-limited child process; **Cancel read** terminates it, and UI close waits for workers to finish. Only extracted text can be sent to the text-only provider.
 
 ## Configuration and storage
 
