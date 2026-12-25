@@ -62,7 +62,7 @@ A root `.env` is supported for development. The first-run dialog saves the key t
 
 Snapshot supports local image import, preview, capture through the platform backend, an editable Markdown/LaTeX text area, local page saving and study actions: Explain, Math Tutor, Solve, Notes, Quiz and Ask.
 
-The OCR engine is **Pix2Text**, CPU-only and optional. OCR is not run during capture: a screenshot appears in Chat immediately, and **Read text** starts the local engine on demand. On Linux/WSL, inference is isolated in a killable child process with a 210-second hard limit and a Cancel read control. **Do not install `.[ocr]` directly on Linux before installing CPU PyTorch.** Recent PyTorch Linux wheels on the default PyPI index can bundle CUDA 13 and NVIDIA libraries, which are unnecessary for this CPU OCR workflow.
+The OCR engine is **Pix2Text**, CPU-only and optional. OCR is not run during capture: a screenshot appears in Chat immediately. When the OCR extra is missing, choose **Install OCR (CPU)** on the attachment to install CPU PyTorch first and Pix2Text second into the same environment that launched L.A.R.P.Y.; the install runs in a background worker. Then choose **Read text** to start local inference. On Linux/WSL, inference is isolated in a killable child process with a 210-second hard limit and a Cancel read control. **Do not install `.[ocr]` directly on Linux before installing CPU PyTorch.** Recent PyTorch Linux wheels on the default PyPI index can bundle CUDA 13 and NVIDIA libraries, which are unnecessary for this CPU OCR workflow.
 
 From the activated project virtual environment, run:
 
