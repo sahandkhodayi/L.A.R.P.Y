@@ -213,7 +213,7 @@ $script:dragStart = [Drawing.Point]::Empty
 $script:dragMode = 'none'
 $script:confirmed = $false
 $script:cancelled = $false
-$handleRadius = 9
+$script:handleRadius = 9
 $form = New-Object Windows.Forms.Form
 $form.FormBorderStyle = [Windows.Forms.FormBorderStyle]::None
 $form.StartPosition = [Windows.Forms.FormStartPosition]::Manual
@@ -225,16 +225,15 @@ $form.AutoScaleMode = [Windows.Forms.AutoScaleMode]::None
 $form.BackColor = [Drawing.Color]::FromArgb(18, 15, 24)
 $form.Opacity = 0.76
 $form.Cursor = [Windows.Forms.Cursors]::Cross
-$form.DoubleBuffered = $true
 
 $form.Add_Paint({
     param($sender, $eventArgs)
     $graphics = $eventArgs.Graphics
     $graphics.SmoothingMode = [Drawing.Drawing2D.SmoothingMode]::AntiAlias
     $hint = 'DRAG TO SELECT  ·  INSIDE TO MOVE  ·  EDGES TO RESIZE  ·  ENTER TO CAPTURE  ·  ESC TO CANCEL'
-    $font = New-Object Drawing.Font('Segoe UI', 10, [Drawing.FontStyle]::Bold)
-    $hintBrush = New-Object Drawing.SolidBrush([Drawing.Color]::White)
-    $hintBack = New-Object Drawing.SolidBrush([Drawing.Color]::FromArgb(205, 20, 17, 28))
+    $font = [Drawing.Font]::new('Segoe UI', 10, [Drawing.FontStyle]::Bold)
+    $hintBrush = [Drawing.SolidBrush]::new([Drawing.Color]::White)
+    $hintBack = [Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(205, 20, 17, 28))
     $hintSize = $graphics.MeasureString($hint, $font)
     $hintRect = [Drawing.RectangleF]::new(
         [Math]::Max(12, ($sender.ClientSize.Width - $hintSize.Width) / 2 - 14),
@@ -242,15 +241,14 @@ $form.Add_Paint({
         $hintSize.Width + 28,
         $hintSize.Height + 16
     )
-    $graphics.FillRoundedRectangle = $null
     $graphics.FillRectangle($hintBack, $hintRect)
     $graphics.DrawString($hint, $font, $hintBrush, ($hintRect.X + 14), ($hintRect.Y + 8))
 
     if ($script:selection.Width -gt 0 -and $script:selection.Height -gt 0) {
-        $selectionBrush = New-Object Drawing.SolidBrush([Drawing.Color]::FromArgb(38, 190, 166, 255))
-        $outline = New-Object Drawing.Pen([Drawing.Color]::FromArgb(255, 222, 211, 255), 2)
-        $handleFill = New-Object Drawing.SolidBrush([Drawing.Color]::White)
-        $handleLine = New-Object Drawing.Pen([Drawing.Color]::FromArgb(255, 55, 43, 72), 1)
+        $selectionBrush = [Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(38, 190, 166, 255))
+        $outline = [Drawing.Pen]::new([Drawing.Color]::FromArgb(255, 222, 211, 255), 2)
+        $handleFill = [Drawing.SolidBrush]::new([Drawing.Color]::White)
+        $handleLine = [Drawing.Pen]::new([Drawing.Color]::FromArgb(255, 55, 43, 72), 1)
         $rect = $script:selection
         $graphics.FillRectangle($selectionBrush, $rect)
         $graphics.DrawRectangle($outline, $rect)
@@ -288,12 +286,12 @@ $form.Add_MouseDown({
     $script:initialSelection = $script:selection
     $rect = $script:selection
     if ($rect.Width -gt 0 -and $rect.Height -gt 0) {
-        $withinY = $eventArgs.Y -ge ($rect.Top - $handleRadius) -and $eventArgs.Y -le ($rect.Bottom + $handleRadius)
-        $withinX = $eventArgs.X -ge ($rect.Left - $handleRadius) -and $eventArgs.X -le ($rect.Right + $handleRadius)
-        $nearLeft = $withinY -and ([Math]::Abs($eventArgs.X - $rect.Left) -le $handleRadius)
-        $nearRight = $withinY -and ([Math]::Abs($eventArgs.X - $rect.Right) -le $handleRadius)
-        $nearTop = $withinX -and ([Math]::Abs($eventArgs.Y - $rect.Top) -le $handleRadius)
-        $nearBottom = $withinX -and ([Math]::Abs($eventArgs.Y - $rect.Bottom) -le $handleRadius)
+        $withinY = $eventArgs.Y -ge ($rect.Top - $script:handleRadius) -and $eventArgs.Y -le ($rect.Bottom + $script:handleRadius)
+        $withinX = $eventArgs.X -ge ($rect.Left - $script:handleRadius) -and $eventArgs.X -le ($rect.Right + $script:handleRadius)
+        $nearLeft = $withinY -and ([Math]::Abs($eventArgs.X - $rect.Left) -le $script:handleRadius)
+        $nearRight = $withinY -and ([Math]::Abs($eventArgs.X - $rect.Right) -le $script:handleRadius)
+        $nearTop = $withinX -and ([Math]::Abs($eventArgs.Y - $rect.Top) -le $script:handleRadius)
+        $nearBottom = $withinX -and ([Math]::Abs($eventArgs.Y - $rect.Bottom) -le $script:handleRadius)
         if ($nearLeft -or $nearRight -or $nearTop -or $nearBottom) {
             $mode = ''
             if ($nearLeft) { $mode += 'L' }
@@ -409,7 +407,7 @@ if (-not $script:confirmed -or $script:cancelled) {
 }
 
 Start-Sleep -Milliseconds 120
-$bitmap = New-Object Drawing.Bitmap($script:selection.Width, $script:selection.Height)
+$bitmap = [Drawing.Bitmap]::new($script:selection.Width, $script:selection.Height)
 $graphics = [Drawing.Graphics]::FromImage($bitmap)
 try {
     $sourceX = $screen.Left + $script:selection.Left
