@@ -528,6 +528,62 @@ def _build_runtime(settings: Settings) -> DesktopRuntime:
     )
 
 
+def _install_ocr_cpu() -> dict[str, str]:
+    """Install CPU-only OCR into the exact interpreter running this app."""
+    project_root = Path(__file__).resolve().parents[4]
+    if not (project_root / "pyproject.toml").is_file():
+        raise RuntimeError(
+            "The source project is not available beside this app. "
+            "Run bash scripts/install-ocr-cpu.sh from the L.A.R.P.Y. repository "
+            "after activating the same Python environment used to launch the app."
+        )
+
+    environment = os.environ.copy()
+    environment["PYTHON"] = sys.executable
+    logs: list[str] = []
+
+    if os.name == "posix":
+        script = project_root / "scripts" / "install-ocr-cpu.sh"
+        if not script.is_file():
+            raise RuntimeError(f"The CPU OCR installer is missing: {script}")
+        commands = [["bash", str(script)]]
+    elif sys.platform == "win32":
+        commands = [
+            [sys.executable, "-m", "pip", "install", "--upgrade", "pip"],
+            [
+                sys.executable, "-m", "pip", "install",
+                "--index-url", "https://download.pytorch.org/whl/cpu",
+                "torch", "torchvision",
+            ],
+            [sys.executable, "-m", "pip", "install", "-e", ".[ocr]"],
+        ]
+    else:
+        raise RuntimeError(
+            "The one-click CPU OCR installer currently supports Windows and Linux/WSL."
+        )
+
+    for command in commands:
+        result = subprocess.run(
+            command,
+            cwd=project_root,
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=1800,
+            check=False,
+        )
+        output = "\n".join(part for part in (result.stdout, result.stderr) if part).strip()
+        if output:
+            logs.extend(output.splitlines()[-30:])
+        if result.returncode != 0:
+            tail = "\n".join(logs[-35:]) or "(installer produced no output)"
+            raise RuntimeError(
+                f"CPU OCR installation failed (exit {result.returncode}).\n\n{tail}"
+            )
+
+    return {"python": sys.executable, "output": "\n".join(logs[-12:])}
+
+
 class WorkerSignals(QObject):
     succeeded = Signal(str, object)
     failed = Signal(str, str)
@@ -645,6 +701,7 @@ class CompanionWindow(QMainWindow):
         self._snapshot_read_button: QPushButton | None = None
         self._ocr_in_progress = False
         self._ocr_cancel_requested = False
+        self._ocr_install_in_progress = False
         self._closing = False
         self._allow_close = False
         self._close_finalizing = False
@@ -858,7 +915,7 @@ class CompanionWindow(QMainWindow):
         editor_title = QLabel("EXTRACTED TEXT  /  MATH")
         editor_title.setObjectName("section-title")
         self.ocr_button = QPushButton("Run local OCR")
-        self.ocr_button.clicked.connect(self._run_ocr)
+        self.ocr_button.clicked.connect(self._ocr_action)
         editor_header.addWidget(editor_title)
         editor_header.addStretch(1)
         editor_header.addWidget(self.ocr_button)
@@ -1009,10 +1066,11 @@ class CompanionWindow(QMainWindow):
             startup_error = result.get("startup_error")
             ocr_state = result.get("reader", {}).get("ocr", {})
             ocr_available = bool(ocr_state.get("available"))
-            self.ocr_button.setEnabled(ocr_available)
+            self._configure_ocr_action_buttons()
             if not ocr_available:
                 self.reader_feedback.setText(
                     str(ocr_state.get("reason") or "Local OCR is not installed.")
+                    + " Choose Install OCR (CPU) to set it up in this environment."
                 )
             else:
                 self.reader_feedback.setText(
@@ -1023,6 +1081,12 @@ class CompanionWindow(QMainWindow):
                 self.connection_feedback.setText(startup_error)
             else:
                 self._set_status("READY")
+        elif name == "install_ocr":
+            self._ocr_install_in_progress = False
+            self.reader_feedback.setText("CPU OCR installed · checking the environment…")
+            self._set_status("CHECKING OCR")
+            self._configure_ocr_action_buttons()
+            self._run_task("bootstrap", self.runtime.bootstrap)
         elif name == "windows_region_capture":
             if not result:
                 self._restore_after_capture()
@@ -1086,11 +1150,12 @@ class CompanionWindow(QMainWindow):
             elif name == "ocr":
                 self._ocr_in_progress = False
                 self._ocr_cancel_requested = False
-                self.ocr_button.setEnabled(True)
                 self.ocr_cancel_button.setVisible(False)
+                self._configure_ocr_action_buttons()
                 if self._snapshot_read_button is not None:
-                    self._snapshot_read_button.setEnabled(False)
-                    self._snapshot_read_button.setText("Text ready ✓")
+                    self._set_button_action(
+                        self._snapshot_read_button, "Text ready ✓", None, enabled=False
+                    )
                 self._set_reader_content(extraction)
                 extracted_text = str(extraction.get("markdown", "")).strip()
                 if extracted_text:
@@ -1160,12 +1225,20 @@ class CompanionWindow(QMainWindow):
             self.test_connection_button.setEnabled(True)
             self.connection_feedback.setText(message)
             self.connection_feedback.setStyleSheet(f"color:{PALETTE['danger']};")
+        elif name == "install_ocr":
+            self._ocr_install_in_progress = False
+            self._configure_ocr_action_buttons()
+            self._set_status("OCR INSTALL FAILED")
+            self.reader_feedback.setText(message)
+            self.chat_page_add_bubble(
+                "assistant", f"CPU OCR could not be installed: {message}"
+            )
         elif name == "ocr":
             self._ocr_in_progress = False
             was_cancelled = self._ocr_cancel_requested
             self._ocr_cancel_requested = False
-            self.ocr_button.setEnabled(True)
             self.ocr_cancel_button.setVisible(False)
+            self._configure_ocr_action_buttons()
             if self._snapshot_read_button is not None:
                 self._snapshot_read_button.setEnabled(True)
                 self._snapshot_read_button.setText("Read text")
@@ -1379,19 +1452,11 @@ class CompanionWindow(QMainWindow):
         attachment_layout.addWidget(caption)
         attachment_layout.addWidget(preview)
 
-        ocr_available = bool(self._state.get("reader", {}).get("ocr", {}).get("available"))
-        read_button = QPushButton("Read text")
+        read_button = QPushButton()
         read_button.setObjectName("quick-prompt")
-        read_button.setEnabled(ocr_available and extraction_id is not None)
-        if not ocr_available:
-            read_button.setText("OCR not installed")
-        elif extraction_id is None:
-            read_button.setText("Unavailable")
-        else:
-            read_button.clicked.connect(
-                lambda _checked=False, selected=extraction_id: self._start_ocr(selected)
-            )
         self._snapshot_read_button = read_button
+        self._snapshot_attachment_extraction_id = extraction_id
+        self._configure_snapshot_read_button()
         attachment_layout.addWidget(read_button)
 
         row = QHBoxLayout()
@@ -1627,6 +1692,102 @@ class CompanionWindow(QMainWindow):
             except (ValueError, TypeError):
                 pass
         self.image_preview.setText("Page loaded · image preview unavailable")
+
+    def _ocr_is_available(self) -> bool:
+        return bool(self._state.get("reader", {}).get("ocr", {}).get("available"))
+
+    @staticmethod
+    def _set_button_action(
+        button: QPushButton,
+        label: str,
+        callback: Callable[[], None] | None,
+        *,
+        enabled: bool,
+    ) -> None:
+        try:
+            button.clicked.disconnect()
+        except (RuntimeError, TypeError):
+            pass
+        button.setText(label)
+        button.setEnabled(enabled)
+        if callback is not None and enabled:
+            button.clicked.connect(
+                lambda _checked=False, action=callback: action()
+            )
+
+    def _configure_snapshot_read_button(self) -> None:
+        button = self._snapshot_read_button
+        if button is None:
+            return
+        if self._ocr_install_in_progress:
+            self._set_button_action(
+                button, "Installing CPU OCR…", None, enabled=False
+            )
+        elif self._ocr_is_available():
+            extraction_id = self._snapshot_attachment_extraction_id
+            callback = (
+                (lambda selected=extraction_id: self._start_ocr(selected))
+                if isinstance(extraction_id, int)
+                else None
+            )
+            self._set_button_action(
+                button,
+                "Read text" if callback is not None else "Unavailable",
+                callback,
+                enabled=callback is not None,
+            )
+        else:
+            has_image = self._snapshot_attachment_extraction_id is not None
+            self._set_button_action(
+                button,
+                "Install OCR (CPU)",
+                self._install_ocr,
+                enabled=has_image and not self._ocr_install_in_progress,
+            )
+
+    def _configure_ocr_action_buttons(self) -> None:
+        if self._ocr_install_in_progress:
+            self._set_button_action(
+                self.ocr_button, "Installing CPU OCR…", None, enabled=False
+            )
+        elif self._ocr_is_available():
+            self._set_button_action(
+                self.ocr_button,
+                "Run local OCR",
+                self._run_ocr,
+                enabled=self._current_extraction_id is not None,
+            )
+        else:
+            self._set_button_action(
+                self.ocr_button,
+                "Install OCR (CPU)",
+                self._install_ocr,
+                enabled=True,
+            )
+        self._configure_snapshot_read_button()
+
+    def _ocr_action(self) -> None:
+        if self._ocr_is_available():
+            self._run_ocr()
+        else:
+            self._install_ocr()
+
+    def _install_ocr(self) -> None:
+        if self._ocr_install_in_progress or self._closing:
+            return
+        self._ocr_install_in_progress = True
+        self._set_status("INSTALLING OCR")
+        self.reader_feedback.setText(
+            "Installing CPU-only PyTorch and Pix2Text into the Python environment "
+            "running L.A.R.P.Y. This may download several packages."
+        )
+        self._configure_ocr_action_buttons()
+        self.chat_page_add_bubble(
+            "assistant",
+            "Setting up local CPU OCR in this L.A.R.P.Y. environment. "
+            "You can keep using Chat while it installs.",
+        )
+        self._run_task("install_ocr", _install_ocr_cpu)
 
     def _start_ocr(self, extraction_id: int) -> None:
         if self._ocr_in_progress or self._closing:
