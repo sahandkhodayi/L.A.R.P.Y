@@ -7,7 +7,7 @@
 
 ## Context
 
-The Rust/Iced implementation was difficult for the user to build and the tested WSL UI did not meet the intended product experience. The user asked for a compact Windows-style assistant, a strong Reader/image-math workflow, working TokenRouter chat, no voice for now, and a way to run the application without installing Rust/Cargo.
+The Rust/Iced implementation was difficult for the user to build and the tested WSL UI did not meet the intended product experience. The user asked for a compact Windows-style study assistant, a strong Snapshot/image-math workflow, working TokenRouter chat, no voice for now, and a way to run the application without installing Rust/Cargo.
 
 The repository already retained a substantial Python backend: conversation orchestration, SSE provider client, SQLite, Reader, capture/OCR modules, and a thread-safe DesktopRuntime. This allows changing the UI/runtime packaging without replacing these tested core services.
 
@@ -16,8 +16,8 @@ The repository already retained a substantial Python backend: conversation orche
 Use **PySide6 Essentials (Qt Widgets)** for the primary desktop UI and reuse the existing Python backend in `src/larpy/`.
 
 - No WebView, PyWebView, QtWebEngine, Electron, Tauri, browser frontend or HTML/JS UI in the primary app.
-- A compact floating companion opens on a Reader-first workbench. Chat is one tool, not the whole application.
-- Use an original QPainter orbital-lens mascot and a restrained graphite/olive/copper theme.
+- Original 2026-12-25 UI direction: the first Qt prototype opened on a Reader-first workbench with an orbital-lens mascot and graphite/olive/copper theme.
+- Superseding product correction (2026-12-26): open directly into a small chat-first study companion; keep Snapshot and concise study tools one click away; use a black/charcoal palette with restrained violet; remove the orb/mascot and dashboard. This correction changes presentation and navigation, not the native Qt or Python service-layer decisions.
 - Reuse `DesktopRuntime`, `ConversationService`, `ReaderService`, provider adapter and SQLite. Network work and blocking Reader operations remain off the Qt GUI thread.
 - Voice and microphone functionality are out of scope until the user explicitly requests them.
 - Use PyInstaller to produce a Windows portable folder/ZIP that bundles Python and Qt. End users do not need Python, Rust, Cargo or WebView.
