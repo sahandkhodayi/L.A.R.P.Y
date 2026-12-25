@@ -317,8 +317,8 @@ $form.Add_MouseMove({
     $rect = $script:selection
     if ($script:dragMode -eq 'none') {
         if ($rect.Width -gt 0 -and $rect.Height -gt 0) {
-            $withinY = $eventArgs.Y -ge ($rect.Top - $handleRadius) -and $eventArgs.Y -le ($rect.Bottom + $handleRadius)
-            $withinX = $eventArgs.X -ge ($rect.Left - $handleRadius) -and $eventArgs.X -le ($rect.Right + $handleRadius)
+            $withinY = $eventArgs.Y -ge ($rect.Top - $script:handleRadius) -and $eventArgs.Y -le ($rect.Bottom + $script:handleRadius)
+            $withinX = $eventArgs.X -ge ($rect.Left - $script:handleRadius) -and $eventArgs.X -le ($rect.Right + $script:handleRadius)
             $left = $withinY -and ([Math]::Abs($eventArgs.X - $rect.Left) -le $handleRadius)
             $right = $withinY -and ([Math]::Abs($eventArgs.X - $rect.Right) -le $handleRadius)
             $top = $withinX -and ([Math]::Abs($eventArgs.Y - $rect.Top) -le $handleRadius)
