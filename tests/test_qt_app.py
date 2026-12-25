@@ -37,7 +37,7 @@ def test_powershell_lookup_explains_how_to_enable_wsl_interop(monkeypatch) -> No
         raise AssertionError("Missing PowerShell should produce a useful WSL hint.")
 
 
-def test_wsl_snapshot_capture_uses_adjustable_full_desktop_overlay(
+def test_wsl_snapshot_capture_uses_native_windows_screen_clipping(
     monkeypatch
 ) -> None:
     windows_path = r"C:\Users\pc\AppData\Local\Temp\larpy-snapshot-test.png"
@@ -51,17 +51,15 @@ def test_wsl_snapshot_capture_uses_adjustable_full_desktop_overlay(
         calls.append(command)
         if command[0] == "powershell.exe":
             assert "-STA" in command
-            assert kwargs["timeout"] == 300
+            assert kwargs["timeout"] == 135
             script = command[-1]
-            assert "SystemInformation]::VirtualScreen" in script
-            assert "Add_MouseDown" in script
-            assert "Add_MouseMove" in script
-            assert "Add_MouseUp" in script
-            assert "SizeAll" in script
-            assert "SizeNWSE" in script
-            assert "Keys]::Enter" in script
-            assert "Keys]::Escape" in script
-            assert "CopyFromScreen" in script
+            assert "Start-Process 'ms-screenclip:'" in script
+            assert "GetClipboardSequenceNumber" in script
+            assert "[Windows.Forms.Clipboard]::GetImage()" in script
+            assert "Get-Process -Name 'ScreenClippingHost'" in script
+            assert "CANCELLED" in script
+            assert "TransparencyKey" not in script
+            assert "CopyFromScreen" not in script
             assert "TransparencyKey" in script
             assert "$form.Opacity = 1.0" in script
             assert "FromArgb(18, 15, 24)" not in script
