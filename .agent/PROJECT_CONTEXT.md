@@ -58,7 +58,7 @@ Keep network requests and blocking Reader/OCR work off the Qt GUI thread. Use th
 - Windows distribution: PyInstaller one-folder build via `scripts/package-windows.ps1` or the Windows GitHub Actions job. It bundles Python/Qt so end users need no Python, Rust, Cargo or WebView.
 - Current output is portable ZIP/folder, not a signed MSI or self-updating installer.
 - Base Windows artifact currently omits Pix2Text's ML stack. For local development, run `bash scripts/install-ocr-cpu.sh` inside the activated venv. The script installs PyTorch from `https://download.pytorch.org/whl/cpu` before installing `.[ocr]`, then verifies `torch.version.cuda is None`. Never recommend installing `.[ocr]` by itself on Linux: PyPI's default PyTorch wheels may pull CUDA/NVIDIA packages. Pix2Text may download model weights at first use. Do not silently include the huge ML stack in the default package. Surface OCR unavailability honestly.
-- WSLg cannot capture arbitrary Windows-host application windows; tell the user to import a screenshot. Native Windows capture uses the platform capture adapter.
+- WSLg cannot capture Windows-host windows directly. The Qt app bridges Chat Snapshot to Windows Snipping Tool through PowerShell and imports the clipboard crop via `wslpath`; native Windows uses Win+Shift+S. OCR is local, and only extracted text is appended to the next user message.
 
 ## Reader privacy defaults
 
