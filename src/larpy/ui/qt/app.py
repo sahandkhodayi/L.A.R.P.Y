@@ -27,7 +27,7 @@ from larpy.storage.sqlite import SQLiteConversationStore
 from larpy.ui.desktop.controller import DesktopRuntime, RuntimeInfo
 
 from PySide6.QtCore import QPoint, QRectF, QRunnable, Qt, QThreadPool, QTimer, Signal, QObject
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtGui import QIcon, QPixmap, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -894,7 +894,7 @@ class CompanionWindow(QMainWindow):
         self.composer.setPlainText(f"{current}\n\n{prompt}" if current else prompt)
         self.composer.setFocus()
         cursor = self.composer.textCursor()
-        cursor.movePosition(cursor.MoveOperation.End)
+        cursor.movePosition(QTextCursor.MoveOperation.End)
         self.composer.setTextCursor(cursor)
 
     def _import_image(self) -> None:
@@ -989,7 +989,7 @@ class CompanionWindow(QMainWindow):
         self._set_status("SENDING PAGE")
 
     def _set_reader_status(self, message: str) -> None:
-        self.reader_status.setText("READER")
+        self.reader_status.setText("SNAPSHOT")
         self.reader_feedback.setText(message)
 
     def _test_connection(self) -> None:
