@@ -221,6 +221,16 @@ class Pix2TextEngine:
         if process.returncode == 10:
             detail = stderr.strip() or "Pix2Text is not installed."
             raise OcrUnavailableError(f"{detail} {_PIX2TEXT_INSTALL_HINT}")
+        if process.returncode == 11:
+            detail = next(
+                (line.strip() for line in stderr.splitlines() if line.strip()),
+                "Pix2Text dependencies could not be imported.",
+            )
+            raise OcrUnavailableError(
+                f"{detail} The OCR installation is incomplete or incompatible. "
+                f"Repair it with: bash scripts/install-ocr-cpu.sh "
+                f"(using the same Python environment as L.A.R.P.Y.)."
+            )
         if process.returncode != 0:
             detail = stderr.strip().splitlines()
             summary = detail[-1] if detail else f"Worker exited with code {process.returncode}."
