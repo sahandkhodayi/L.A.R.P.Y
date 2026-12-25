@@ -7,6 +7,31 @@ from pathlib import Path
 from larpy.ui.qt import app as qt_app
 
 
+def test_powershell_lookup_uses_windows_system_path_when_not_on_wsl_path(
+    monkeypatch,
+) -> None:
+    expected = Path(
+        "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+    )
+    monkeypatch.setattr(qt_app.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(Path, "is_file", lambda self: self == expected)
+
+    assert qt_app._find_powershell_executable() == str(expected)
+
+
+def test_powershell_lookup_explains_how_to_enable_wsl_interop(monkeypatch) -> None:
+    monkeypatch.setattr(qt_app.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(Path, "is_file", lambda _self: False)
+
+    try:
+        qt_app._find_powershell_executable()
+    except FileNotFoundError as exc:
+        assert "appendWindowsPath=true" in str(exc)
+        assert "wsl --shutdown" in str(exc)
+    else:
+        raise AssertionError("Missing PowerShell should produce a useful WSL hint.")
+
+
 def test_api_key_is_saved_without_exposing_or_overwriting_other_settings(
     tmp_path: Path, monkeypatch
 ) -> None:
