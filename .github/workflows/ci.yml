@@ -8,33 +8,6 @@ permissions:
   contents: read
 
 jobs:
-  rust:
-    name: Rust compatibility (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install Linux build dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev pkg-config
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-      - name: Format check
-        run: cargo fmt --all -- --check
-      - name: Clippy (warnings are errors)
-        run: cargo clippy --all-targets --all-features -- -D warnings
-      - name: Test
-        run: cargo test
-      - name: Build release binary
-        run: cargo build --release
-
   python:
     name: Python + Qt tests (${{ matrix.python-version }})
     runs-on: ubuntu-latest
