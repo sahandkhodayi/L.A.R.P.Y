@@ -27,7 +27,7 @@ from larpy.storage.sqlite import SQLiteConversationStore
 from larpy.ui.desktop.controller import DesktopRuntime, RuntimeInfo
 
 from PySide6.QtCore import QPoint, QRectF, QRunnable, Qt, QThreadPool, QTimer, Signal, QObject
-from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QRadialGradient
+from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QInputDialog,
+    QMenu,
     QLabel,
     QLineEdit,
     QMainWindow,
@@ -51,73 +52,56 @@ from PySide6.QtWidgets import (
 )
 
 PALETTE = {
-    "bg": "#0d1113",
-    "surface": "#141a1d",
-    "surface_2": "#192226",
-    "surface_3": "#202b2f",
-    "line": "#283438",
-    "text": "#eef1e8",
-    "muted": "#929d98",
-    "soft": "#c0c8bf",
-    "accent": "#d3ee86",
-    "accent_ink": "#182016",
-    "orange": "#e9a777",
-    "danger": "#df7777",
+    "bg": "#09090d", "surface": "#111119", "surface_2": "#171622",
+    "surface_3": "#211c2b", "line": "#30283e", "text": "#f4f0ff",
+    "muted": "#a29bb4", "soft": "#d2cbe0", "accent": "#a78bfa",
+    "accent_ink": "#140e20", "orange": "#d6a0e8", "danger": "#ef8298",
 }
 
 APP_STYLE = """
 * { font-family: "Segoe UI", "Inter", sans-serif; }
-QWidget { color: #eef1e8; font-size: 13px; }
-QFrame#shell { background: #0d1113; border: 1px solid #29363a; border-radius: 22px; }
+QWidget { color: #f4f0ff; font-size: 13px; }
+QFrame#shell { background: #09090d; border: 1px solid #30283e; border-radius: 18px; }
 QFrame#topbar { background: transparent; border: 0; }
 QLabel { background: transparent; }
-QLabel#brand { color: #eef1e8; font-size: 13px; font-weight: 800; letter-spacing: 2px; }
-QLabel#eyebrow { color: #a4b16f; font-size: 10px; font-weight: 800; letter-spacing: 2px; }
-QLabel#hero { color: #f0f2e9; font-size: 28px; font-weight: 750; }
-QLabel#muted { color: #929d98; }
-QLabel#status { color: #d3ee86; background: #222c20; border: 1px solid #3c4b31;
-    border-radius: 10px; padding: 5px 9px; font-size: 10px; font-weight: 800; }
-QLabel#section-title { color: #dce2d8; font-size: 11px; font-weight: 800; letter-spacing: 1.5px; }
-QPushButton { color: #e8eee7; background: #1a2327; border: 1px solid #2b393d;
-    border-radius: 12px; padding: 10px 13px; font-weight: 650; }
-QPushButton:hover { background: #243136; border-color: #50615d; }
-QPushButton:pressed { background: #11191c; }
-QPushButton:disabled { color: #68736e; background: #151b1e; border-color: #222b2e; }
-QPushButton#primary { color: #182016; background: #d3ee86; border: 1px solid #d3ee86; font-weight: 800; }
-QPushButton#primary:hover { background: #e0f6a0; border-color: #e0f6a0; }
-QPushButton#quiet { color: #c1cbc4; background: transparent; border-color: transparent; }
-QPushButton#quiet:hover { background: #202a2e; border-color: #2f3b3e; }
-QPushButton#window-control { color: #aab4ae; background: transparent; border: 0; border-radius: 8px;
-    min-width: 28px; max-width: 28px; min-height: 27px; max-height: 27px; padding: 0; }
-QPushButton#window-control:hover { background: #263135; color: #fff; }
-QPushButton#close-control:hover { background: #8d3939; color: #fff; }
-QPushButton#nav { color: #84908a; background: transparent; border: 0; border-radius: 10px;
-    padding: 8px 12px; font-size: 11px; font-weight: 700; }
-QPushButton#nav[active="true"] { color: #d3ee86; background: #202a22; }
-QPushButton#tile { text-align: left; background: #151d20; border: 1px solid #2b373a;
-    border-radius: 16px; padding: 15px; min-height: 88px; }
-QPushButton#tile:hover { background: #1b2729; border-color: #596c59; }
-QPushButton#tile-primary { text-align: left; color: #1b2419; background: #d3ee86;
-    border: 1px solid #d3ee86; border-radius: 17px; padding: 16px; min-height: 112px; }
-QPushButton#tile-primary:hover { background: #e0f6a0; }
-QLineEdit, QPlainTextEdit { color: #edf1e9; background: #101719; border: 1px solid #2b383b;
-    border-radius: 12px; padding: 10px; selection-background-color: #657f43; }
-QLineEdit:focus, QPlainTextEdit:focus { border-color: #9ebd67; }
-QTextBrowser { color: #e8eee7; background: transparent; border: 0; padding: 0; }
+QLabel#brand { color: #f4f0ff; font-size: 13px; font-weight: 800; letter-spacing: 1.8px; }
+QLabel#eyebrow { color: #b7a3e8; font-size: 10px; font-weight: 800; letter-spacing: 1.5px; }
+QLabel#muted { color: #a29bb4; }
+QLabel#status { color: #c4b5fd; background: #211a32; border: 1px solid #3b2e58; border-radius: 9px; padding: 4px 8px; font-size: 10px; font-weight: 800; }
+QLabel#section-title { color: #d7d0e7; font-size: 10px; font-weight: 800; letter-spacing: 1.3px; }
+QPushButton { color: #eee9fa; background: #171622; border: 1px solid #30283e; border-radius: 10px; padding: 9px 12px; font-weight: 650; }
+QPushButton:hover { background: #211c2e; border-color: #5a477f; }
+QPushButton:pressed { background: #100e17; }
+QPushButton:disabled { color: #6f687d; background: #121119; border-color: #252130; }
+QPushButton#primary { color: #140e20; background: #a78bfa; border: 1px solid #a78bfa; font-weight: 800; }
+QPushButton#primary:hover { background: #b9a2ff; border-color: #b9a2ff; }
+QPushButton#quiet { color: #c8bfdc; background: transparent; border-color: transparent; }
+QPushButton#quiet:hover { color: #f4f0ff; background: #1c1827; border-color: #30283e; }
+QPushButton#window-control { color: #aaa1ba; background: transparent; border: 0; border-radius: 7px; min-width: 26px; max-width: 26px; min-height: 25px; max-height: 25px; padding: 0; }
+QPushButton#window-control:hover { background: #211c2e; color: #fff; }
+QPushButton#close-control:hover { background: #6e2d45; color: #fff; }
+QPushButton#nav { color: #8e879e; background: transparent; border: 0; border-radius: 9px; padding: 8px 10px; font-size: 10px; font-weight: 750; }
+QPushButton#nav[active="true"] { color: #c4b5fd; background: #211a32; }
+QLineEdit, QPlainTextEdit { color: #f4f0ff; background: #100f16; border: 1px solid #30283e; border-radius: 10px; padding: 9px; selection-background-color: #6d52a6; }
+QLineEdit:focus, QPlainTextEdit:focus { border-color: #a78bfa; }
+QTextBrowser { color: #eee9fa; background: transparent; border: 0; padding: 0; }
 QScrollArea { border: 0; background: transparent; }
-QScrollBar:vertical { width: 7px; background: transparent; margin: 3px; }
-QScrollBar::handle:vertical { background: #39474a; border-radius: 3px; min-height: 24px; }
+QScrollBar:vertical { width: 6px; background: transparent; margin: 3px; }
+QScrollBar::handle:vertical { background: #44375c; border-radius: 3px; min-height: 24px; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
-QFrame#card { background: #141c1f; border: 1px solid #2a373a; border-radius: 16px; }
-QFrame#message-user { background: #202b2f; border: 1px solid #334246; border-radius: 14px; }
-QFrame#message-assistant { background: #141c1f; border: 1px solid #263438; border-radius: 14px; }
-QFrame#preview { background: #111719; border: 1px dashed #465653; border-radius: 14px; }
-QLabel#small { color: #9ba79f; font-size: 11px; }
-QMessageBox { background: #141a1d; color: #eef1e8; }
-QMessageBox QLabel { color: #eef1e8; min-width: 360px; }
-QMessageBox QPushButton { color: #eef1e8; background: #202b2f; border: 1px solid #40504d;
-    border-radius: 9px; padding: 8px 18px; min-width: 72px; }
-QMessageBox QPushButton:hover { background: #2b393d; }
+QFrame#card { background: #111119; border: 1px solid #30283e; border-radius: 14px; }
+QFrame#message-user { background: #211a32; border: 1px solid #41305f; border-radius: 13px; }
+QFrame#message-assistant { background: #111119; border: 1px solid #30283e; border-radius: 13px; }
+QFrame#preview { background: #100f16; border: 1px dashed #514267; border-radius: 12px; }
+QLabel#small { color: #a29bb4; font-size: 10px; }
+QMenu { color: #eee9fa; background: #15131d; border: 1px solid #41305f; padding: 5px; }
+QMenu::item { padding: 7px 22px 7px 10px; border-radius: 6px; }
+QMenu::item:selected { color: #fff; background: #302448; }
+QToolTip { color: #f4f0ff; background: #211a32; border: 1px solid #514267; padding: 5px; }
+QMessageBox { background: #111119; color: #f4f0ff; }
+QMessageBox QLabel { color: #f4f0ff; min-width: 340px; }
+QMessageBox QPushButton { color: #eee9fa; background: #211c2e; border: 1px solid #41305f; border-radius: 8px; padding: 7px 16px; min-width: 70px; }
+QMessageBox QPushButton:hover { background: #302448; }
 """
 
 
@@ -257,79 +241,6 @@ class UiSignals(QObject):
     worker_finished = Signal(str)
 
 
-class OrbMascot(QWidget):
-    """L.A.R.P.Y.'s abstract orbital-lens character, drawn with native QPainter."""
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setMinimumSize(88, 88)
-        self.setMaximumSize(112, 112)
-        self._phase = 0.0
-        self._state = "idle"
-        self._timer = QTimer(self)
-        self._timer.timeout.connect(self._advance)
-        self._timer.start(45)
-
-    def set_state(self, state: str) -> None:
-        normalized = state if state in {"idle", "thinking", "speaking", "error", "offline"} else "idle"
-        if normalized != self._state:
-            self._state = normalized
-            self.update()
-
-    def _advance(self) -> None:
-        speed = 3.8 if self._state == "thinking" else 2.2 if self._state == "speaking" else 0.8
-        self._phase = (self._phase + speed) % 360.0
-        self.update()
-
-    def paintEvent(self, _event: Any) -> None:  # noqa: N802 - Qt override
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        side = min(self.width(), self.height())
-        cx, cy = self.width() / 2.0, self.height() / 2.0
-        radius = side * 0.36
-
-        accent = {
-            "idle": QColor("#d3ee86"),
-            "thinking": QColor("#e9a777"),
-            "speaking": QColor("#d3ee86"),
-            "error": QColor("#df7777"),
-            "offline": QColor("#84908a"),
-        }[self._state]
-        aura = QRadialGradient(cx, cy, radius * 1.55)
-        aura.setColorAt(0.0, QColor(accent.red(), accent.green(), accent.blue(), 48))
-        aura.setColorAt(0.55, QColor(accent.red(), accent.green(), accent.blue(), 20))
-        aura.setColorAt(1.0, QColor(13, 17, 19, 0))
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(aura)
-        painter.drawEllipse(QRectF(cx - radius * 1.55, cy - radius * 1.55, radius * 3.1, radius * 3.1))
-
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(QColor("#40524a"), 1.2))
-        painter.drawEllipse(QRectF(cx - radius * 1.08, cy - radius * 1.08, radius * 2.16, radius * 2.16))
-        painter.save()
-        painter.translate(cx, cy)
-        painter.rotate(self._phase)
-        painter.setPen(QPen(accent, 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        painter.drawArc(QRectF(-radius * 1.3, -radius * 1.3, radius * 2.6, radius * 2.6), 12 * 16, 108 * 16)
-        painter.setPen(QPen(QColor("#e9a777"), 1.7, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        painter.drawArc(QRectF(-radius * 1.3, -radius * 1.3, radius * 2.6, radius * 2.6), 198 * 16, 42 * 16)
-        painter.restore()
-
-        core_gradient = QRadialGradient(cx - radius * 0.25, cy - radius * 0.28, radius * 1.6)
-        core_gradient.setColorAt(0.0, QColor("#34463b"))
-        core_gradient.setColorAt(0.7, QColor("#17211f"))
-        core_gradient.setColorAt(1.0, QColor("#0b1011"))
-        painter.setPen(QPen(QColor("#71865b"), 1.0))
-        painter.setBrush(core_gradient)
-        painter.drawEllipse(QRectF(cx - radius * 0.82, cy - radius * 0.82, radius * 1.64, radius * 1.64))
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(accent)
-        painter.drawEllipse(QRectF(cx - radius * 0.27, cy - radius * 0.16, radius * 0.54, radius * 0.43))
-        painter.setBrush(QColor("#152019"))
-        painter.drawEllipse(QRectF(cx - radius * 0.07, cy - radius * 0.11, radius * 0.14, radius * 0.22))
-        painter.setBrush(QColor("#f0f6d5"))
-        painter.drawEllipse(QRectF(cx - radius * 0.19, cy - radius * 0.21, radius * 0.09, radius * 0.09))
-        painter.end()
 
 
 class ApiKeyDialog(QDialog):
@@ -406,9 +317,9 @@ class CompanionWindow(QMainWindow):
         self.setWindowTitle("L.A.R.P.Y.")
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.resize(456, 740)
-        self.setMinimumSize(420, 650)
-        self.setMaximumSize(1060, 900)
+        self.resize(420, 640)
+        self.setMinimumSize(390, 560)
+        self.setMaximumSize(980, 860)
 
         icon_path = _asset_path("icon.ico")
         if not icon_path.exists():
@@ -425,18 +336,16 @@ class CompanionWindow(QMainWindow):
         root.addWidget(self._build_topbar())
 
         self.pages = QStackedWidget()
-        self.home_page = self._build_home_page()
         self.chat_page = self._build_chat_page()
         self.reader_page = self._build_reader_page()
         self.settings_page = self._build_settings_page()
-        for page in (self.home_page, self.chat_page, self.reader_page, self.settings_page):
+        for page in (self.chat_page, self.reader_page, self.settings_page):
             self.pages.addWidget(page)
         root.addWidget(self.pages, 1)
         root.addWidget(self._build_navbar())
         self.setStyleSheet(APP_STYLE)
-        self._set_page("home")
+        self._set_page("chat")
         self._run_task("bootstrap", self.runtime.bootstrap)
-        self._run_task("extractions", self.runtime.list_extractions)
 
     def _build_topbar(self) -> QWidget:
         bar = QFrame()
@@ -444,8 +353,9 @@ class CompanionWindow(QMainWindow):
         layout = QHBoxLayout(bar)
         layout.setContentsMargins(3, 0, 3, 7)
         layout.setSpacing(8)
-        dot = QLabel("◈")
-        dot.setStyleSheet("color:#d3ee86;font-size:18px;font-weight:900;")
+        dot = QLabel("L")
+        dot.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        dot.setStyleSheet("color:#c4b5fd;background:#211a32;border:1px solid #41305f;border-radius:7px;padding:3px 7px;font-size:12px;font-weight:900;")
         brand = QLabel("L.A.R.P.Y.")
         brand.setObjectName("brand")
         self.status_label = QLabel("STARTING")
@@ -485,133 +395,33 @@ class CompanionWindow(QMainWindow):
     def _build_navbar(self) -> QWidget:
         bar = QFrame()
         layout = QHBoxLayout(bar)
-        layout.setContentsMargins(4, 5, 4, 0)
-        layout.setSpacing(4)
+        layout.setContentsMargins(4, 4, 4, 0)
+        layout.setSpacing(5)
         self.nav_buttons: dict[str, QPushButton] = {}
-        for page, label in (
-            ("home", "⌂  HOME"),
-            ("chat", "◌  CHAT"),
-            ("reader", "▤  READER"),
-            ("settings", "⚙  SETTINGS"),
-        ):
+        for page, label in (("chat", "CHAT"), ("reader", "SNAPSHOT"), ("settings", "SETTINGS")):
             button = QPushButton(label)
             button.setObjectName("nav")
-            button.setProperty("active", page == "home")
+            button.setProperty("active", page == "chat")
             button.clicked.connect(lambda _checked=False, target=page: self._set_page(target))
             self.nav_buttons[page] = button
             layout.addWidget(button, 1)
         return bar
 
-    def _build_home_page(self) -> QWidget:
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(5, 7, 5, 2)
-        layout.setSpacing(14)
-
-        hero = QHBoxLayout()
-        copy = QVBoxLayout()
-        eyebrow = QLabel("PERSONAL DESKTOP COMPANION")
-        eyebrow.setObjectName("eyebrow")
-        headline = QLabel("See more.\nUnderstand faster.")
-        headline.setObjectName("hero")
-        headline.setWordWrap(True)
-        subtitle = QLabel("Your pages, ideas and problems — in one focused workspace.")
-        subtitle.setObjectName("muted")
-        subtitle.setWordWrap(True)
-        copy.addWidget(eyebrow)
-        copy.addWidget(headline)
-        copy.addWidget(subtitle)
-        copy.addStretch(1)
-        hero.addLayout(copy, 1)
-        self.mascot = OrbMascot()
-        hero.addWidget(self.mascot)
-        layout.addLayout(hero)
-
-        reader_tile = QPushButton()
-        reader_tile.setObjectName("tile-primary")
-        reader_tile.setCursor(Qt.CursorShape.PointingHandCursor)
-        reader_layout = QVBoxLayout(reader_tile)
-        reader_layout.setContentsMargins(4, 1, 4, 1)
-        reader_layout.setSpacing(4)
-        reader_tag = QLabel("01  /  THE READER")
-        reader_tag.setStyleSheet("color:#485b30;font-size:10px;font-weight:900;letter-spacing:1.5px;")
-        reader_title = QLabel("Turn a page into understanding  ↗")
-        reader_title.setStyleSheet("color:#182016;font-size:17px;font-weight:850;")
-        reader_desc = QLabel("Capture a textbook, equation or error. Extract it locally, then study it.")
-        reader_desc.setStyleSheet("color:#39462e;font-size:11px;")
-        reader_desc.setWordWrap(True)
-        reader_layout.addWidget(reader_tag)
-        reader_layout.addWidget(reader_title)
-        reader_layout.addWidget(reader_desc)
-        reader_tile.clicked.connect(lambda: self._set_page("reader"))
-        layout.addWidget(reader_tile)
-
-        secondary = QHBoxLayout()
-        chat_tile = QPushButton()
-        chat_tile.setObjectName("tile")
-        chat_tile.setCursor(Qt.CursorShape.PointingHandCursor)
-        chat_box = QVBoxLayout(chat_tile)
-        chat_box.setContentsMargins(2, 0, 2, 0)
-        chat_box.addWidget(QLabel("02  /  THINK TOGETHER"))
-        chat_title = QLabel("Ask L.A.R.P.Y.")
-        chat_title.setStyleSheet("font-size:16px;font-weight:800;color:#eef1e8;")
-        chat_box.addWidget(chat_title)
-        chat_hint = QLabel("Reason, plan, debug and learn.")
-        chat_hint.setObjectName("small")
-        chat_box.addWidget(chat_hint)
-        chat_tile.clicked.connect(lambda: self._set_page("chat"))
-        secondary.addWidget(chat_tile, 1)
-
-        study_tile = QPushButton()
-        study_tile.setObjectName("tile")
-        study_tile.setCursor(Qt.CursorShape.PointingHandCursor)
-        study_box = QVBoxLayout(study_tile)
-        study_box.setContentsMargins(2, 0, 2, 0)
-        study_box.addWidget(QLabel("03  /  STUDY MODE"))
-        study_title = QLabel("Work through maths")
-        study_title.setStyleSheet("font-size:15px;font-weight:800;color:#eef1e8;")
-        study_box.addWidget(study_title)
-        study_hint = QLabel("Explain · Solve · Quiz")
-        study_hint.setObjectName("small")
-        study_box.addWidget(study_hint)
-        study_tile.clicked.connect(lambda: self._set_page("reader"))
-        secondary.addWidget(study_tile, 1)
-        layout.addLayout(secondary)
-
-        recent_header = QHBoxLayout()
-        recent_title = QLabel("RECENT SESSIONS")
-        recent_title.setObjectName("section-title")
-        self.recent_hint = QLabel("LOCAL HISTORY")
-        self.recent_hint.setObjectName("small")
-        recent_header.addWidget(recent_title)
-        recent_header.addStretch(1)
-        recent_header.addWidget(self.recent_hint)
-        layout.addLayout(recent_header)
-        self.recent_container = QWidget()
-        self.recent_layout = QVBoxLayout(self.recent_container)
-        self.recent_layout.setContentsMargins(0, 0, 0, 0)
-        self.recent_layout.setSpacing(5)
-        layout.addWidget(self.recent_container, 1)
-        self._render_recent([])
-        return page
-
     def _build_chat_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(3, 6, 3, 2)
-        layout.setSpacing(9)
+        layout.setContentsMargins(3, 5, 3, 2)
+        layout.setSpacing(8)
         heading = QHBoxLayout()
-        back = QPushButton("‹  DESK")
-        back.setObjectName("quiet")
-        back.clicked.connect(lambda: self._set_page("home"))
-        title = QLabel("Conversation")
-        title.setStyleSheet("font-size:17px;font-weight:800;")
-        self.chat_model_label = QLabel(self.settings.model)
-        self.chat_model_label.setObjectName("small")
-        heading.addWidget(back)
+        title = QLabel("Study chat")
+        title.setStyleSheet("font-size:16px;font-weight:800;")
+        self.history_button = QPushButton("History")
+        self.history_button.setObjectName("quiet")
+        self.history_button.setToolTip("Open a previous conversation")
+        self.history_button.clicked.connect(self._show_history)
         heading.addWidget(title)
         heading.addStretch(1)
-        heading.addWidget(self.chat_model_label)
+        heading.addWidget(self.history_button)
         layout.addLayout(heading)
 
         self.chat_scroll = QScrollArea()
@@ -628,24 +438,44 @@ class CompanionWindow(QMainWindow):
         composer_card = QFrame()
         composer_card.setObjectName("card")
         composer_layout = QVBoxLayout(composer_card)
-        composer_layout.setContentsMargins(10, 9, 10, 9)
-        composer_layout.setSpacing(8)
+        composer_layout.setContentsMargins(9, 8, 9, 8)
+        composer_layout.setSpacing(6)
         self.composer = ComposerEdit()
-        self.composer.setPlaceholderText("Ask, reason, plan, debug…")
-        self.composer.setFixedHeight(76)
+        self.composer.setPlaceholderText("Ask about a concept, problem, or study goal…")
+        self.composer.setFixedHeight(68)
         self.composer.send_requested.connect(self._send_chat)
         composer_layout.addWidget(self.composer)
+
         controls = QHBoxLayout()
-        reader_button = QPushButton("▤  Reader")
-        reader_button.setObjectName("quiet")
-        reader_button.clicked.connect(lambda: self._set_page("reader"))
+        snapshot_button = QPushButton("▣  Snapshot")
+        snapshot_button.setObjectName("quiet")
+        snapshot_button.setToolTip("Capture a screen region or import a page")
+        snapshot_button.clicked.connect(lambda: self._set_page("reader"))
+
+        tools_menu = QMenu(self)
+        study_actions = (
+            ("Explain step by step", "Explain this topic or problem step by step, starting with the intuition: "),
+            ("Build a study plan", "Build a realistic study plan for this goal or exam: "),
+            ("Summarize into notes", "Turn this material into concise, structured study notes: "),
+            ("Quiz me", "Quiz me on this topic one question at a time. Wait for my answer before giving the next question: "),
+            ("Make flashcards", "Create concise question-and-answer flashcards from this material: "),
+            ("Break a task into steps", "Break this goal into concrete steps. Help me work through them one at a time: "),
+        )
+        for label, prompt in study_actions:
+            action = tools_menu.addAction(label)
+            action.triggered.connect(lambda _checked=False, selected=prompt: self._insert_study_prompt(selected))
+        tools_button = QPushButton("Tools ▾")
+        tools_button.setObjectName("quiet")
+        tools_button.setMenu(tools_menu)
+
         self.chat_send_button = QPushButton("Send  ↗")
         self.chat_send_button.setObjectName("primary")
         self.chat_send_button.clicked.connect(self._send_chat)
         self.chat_stop_button = QPushButton("Stop")
         self.chat_stop_button.setVisible(False)
         self.chat_stop_button.clicked.connect(self._cancel_chat)
-        controls.addWidget(reader_button)
+        controls.addWidget(snapshot_button)
+        controls.addWidget(tools_button)
         controls.addStretch(1)
         controls.addWidget(self.chat_stop_button)
         controls.addWidget(self.chat_send_button)
@@ -661,8 +491,8 @@ class CompanionWindow(QMainWindow):
         heading = QHBoxLayout()
         back = QPushButton("‹  DESK")
         back.setObjectName("quiet")
-        back.clicked.connect(lambda: self._set_page("home"))
-        title = QLabel("Reader")
+        back.clicked.connect(lambda: self._set_page("chat"))
+        title = QLabel("Snapshot")
         title.setStyleSheet("font-size:17px;font-weight:800;")
         self.reader_status = QLabel("LOCAL · PRIVATE")
         self.reader_status.setObjectName("status")
@@ -673,7 +503,7 @@ class CompanionWindow(QMainWindow):
         layout.addLayout(heading)
 
         image_actions = QHBoxLayout()
-        open_button = QPushButton("＋  Import image")
+        open_button = QPushButton("＋  Import")
         open_button.clicked.connect(self._import_image)
         self.capture_button = QPushButton("▣  Capture screen")
         self.capture_button.setToolTip("Windows: select a screen region. WSLg cannot capture Windows-host apps.")
@@ -691,7 +521,7 @@ class CompanionWindow(QMainWindow):
         layout.addWidget(self.image_preview)
 
         editor_header = QHBoxLayout()
-        editor_title = QLabel("EXTRACTED TEXT  /  LATEX")
+        editor_title = QLabel("EXTRACTED TEXT  /  MATH")
         editor_title.setObjectName("section-title")
         self.ocr_button = QPushButton("Run local OCR")
         self.ocr_button.clicked.connect(self._run_ocr)
@@ -744,7 +574,7 @@ class CompanionWindow(QMainWindow):
         header = QHBoxLayout()
         back = QPushButton("‹  DESK")
         back.setObjectName("quiet")
-        back.clicked.connect(lambda: self._set_page("home"))
+        back.clicked.connect(lambda: self._set_page("chat"))
         title = QLabel("Settings")
         title.setStyleSheet("font-size:18px;font-weight:800;")
         header.addWidget(back)
@@ -813,7 +643,7 @@ class CompanionWindow(QMainWindow):
         return page
 
     def _set_page(self, name: str) -> None:
-        mapping = {"home": 0, "chat": 1, "reader": 2, "settings": 3}
+        mapping = {"chat": 0, "reader": 1, "settings": 2}
         self.pages.setCurrentIndex(mapping[name])
         for page, button in self.nav_buttons.items():
             button.setProperty("active", page == name)
@@ -859,10 +689,6 @@ class CompanionWindow(QMainWindow):
                 self.connection_feedback.setText(startup_error)
             else:
                 self._set_status("READY")
-        elif name == "extractions":
-            records = result.get("extractions", [])
-            if records:
-                self.recent_hint.setText(f"{len(records)} SAVED PAGES")
         elif name in ("import", "capture", "ocr", "save_reader"):
             if name == "capture":
                 self._restore_after_capture()
@@ -934,33 +760,8 @@ class CompanionWindow(QMainWindow):
 
     def _apply_state(self, payload: dict[str, Any]) -> None:
         self._state = payload
-        self.chat_model_label.setText(str(payload.get("model", self.settings.model)))
-        self._render_recent(payload.get("conversations", []))
         messages = payload.get("messages", [])
         self.chat_page_render(messages)
-
-    def _render_recent(self, conversations: list[dict[str, Any]]) -> None:
-        while self.recent_layout.count():
-            item = self.recent_layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.deleteLater()
-        if not conversations:
-            empty = QLabel("No sessions yet. Start with a page or a question.")
-            empty.setObjectName("small")
-            self.recent_layout.addWidget(empty)
-            return
-        for item in conversations[:3]:
-            title = str(item.get("title") or "Untitled session")
-            identifier = item.get("id")
-            button = QPushButton(f"↗   {title}")
-            button.setObjectName("quiet")
-            button.setToolTip("Open this local conversation")
-            if isinstance(identifier, int):
-                button.clicked.connect(
-                    lambda _checked=False, selected=identifier: self._load_conversation(selected)
-                )
-            self.recent_layout.addWidget(button)
 
     def _on_backend_event(self, event: dict[str, Any]) -> None:
         event_type = event.get("type")
@@ -1070,6 +871,31 @@ class CompanionWindow(QMainWindow):
 
     def _load_conversation(self, conversation_id: int) -> None:
         self._run_task("load_conversation", lambda: self.runtime.load_conversation(conversation_id))
+
+    def _show_history(self) -> None:
+        menu = QMenu(self)
+        conversations = self._state.get("conversations", [])
+        if not conversations:
+            empty = menu.addAction("No saved conversations yet")
+            empty.setEnabled(False)
+        else:
+            for item in conversations[:20]:
+                title = str(item.get("title") or "Untitled conversation")
+                identifier = item.get("id")
+                action = menu.addAction(title)
+                if isinstance(identifier, int):
+                    action.triggered.connect(lambda _checked=False, selected=identifier: self._load_conversation(selected))
+                else:
+                    action.setEnabled(False)
+        menu.exec(self.history_button.mapToGlobal(QPoint(0, self.history_button.height())))
+
+    def _insert_study_prompt(self, prompt: str) -> None:
+        current = self.composer.toPlainText().strip()
+        self.composer.setPlainText(f"{current}\n\n{prompt}" if current else prompt)
+        self.composer.setFocus()
+        cursor = self.composer.textCursor()
+        cursor.movePosition(cursor.MoveOperation.End)
+        self.composer.setTextCursor(cursor)
 
     def _import_image(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -1200,21 +1026,17 @@ class CompanionWindow(QMainWindow):
         self.show()
 
     def _toggle_expand(self) -> None:
-        self.resize(900, 760) if self.width() < 700 else self.resize(456, 740)
+        self.resize(840, 740) if self.width() < 700 else self.resize(420, 640)
 
     def _set_status(self, status: str) -> None:
         self.status_label.setText(status)
         normalized = status.lower()
-        if "think" in normalized or "work" in normalized or "send" in normalized:
-            self.mascot.set_state("thinking")
-        elif "error" in normalized or "attention" in normalized:
-            self.mascot.set_state("error")
-        elif "offline" in normalized:
-            self.mascot.set_state("offline")
-        elif "ready" in normalized or "connect" in normalized:
-            self.mascot.set_state("speaking")
+        if "error" in normalized or "attention" in normalized or "storage" in normalized:
+            self.status_label.setStyleSheet("color:#f3a0b0;background:#321b27;border:1px solid #653448;border-radius:9px;padding:4px 8px;font-size:10px;font-weight:800;")
+        elif "think" in normalized or "work" in normalized or "send" in normalized:
+            self.status_label.setStyleSheet("color:#d7c6ff;background:#2a2140;border:1px solid #514071;border-radius:9px;padding:4px 8px;font-size:10px;font-weight:800;")
         else:
-            self.mascot.set_state("idle")
+            self.status_label.setStyleSheet("")
 
     def _topbar_mouse_press(self, event: Any) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
