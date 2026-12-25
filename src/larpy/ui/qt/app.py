@@ -1632,7 +1632,10 @@ class CompanionWindow(QMainWindow):
         self.status_label.setText(compact)
         if "error" in normalized or "attention" in normalized or "storage" in normalized:
             self.status_label.setStyleSheet("color:#e59aaa;font-size:10px;font-weight:800;")
-        elif "think" in normalized or "work" in normalized or "send" in normalized or "read" in normalized:
+        elif any(
+            state in normalized
+            for state in ("think", "work", "send", "reading", "stopping ocr")
+        ):
             self.status_label.setStyleSheet("color:#c5b2e8;font-size:10px;font-weight:800;")
         else:
             self.status_label.setStyleSheet("color:#9289a3;font-size:10px;font-weight:750;")
