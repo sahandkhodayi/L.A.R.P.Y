@@ -64,7 +64,12 @@ def _load_environment() -> None:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run L.A.R.P.Y. and return a process exit code."""
-    args = build_parser().parse_args(argv)
+    arguments = list(argv) if argv is not None else sys.argv[1:]
+    if arguments[:1] == ["--larpy-region-selector"]:
+        from larpy.capture.selector import main as selector_main
+
+        return selector_main(arguments[1:])
+    args = build_parser().parse_args(arguments)
     try:
         _load_environment()
         if args.tui:
