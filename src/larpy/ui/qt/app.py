@@ -704,8 +704,6 @@ class WorkerSignals(QObject):
     finished = Signal(str)
 
 
-
-
 class FunctionWorker(QRunnable):
     def __init__(self, name: str, function: Callable[[], Any]) -> None:
         super().__init__()
@@ -2222,8 +2220,7 @@ class CompanionWindow(QMainWindow):
         if "error" in normalized or "attention" in normalized or "storage" in normalized:
             self.status_label.setStyleSheet("color:#e59aaa;font-size:10px;font-weight:800;")
         elif any(
-            state in normalized
-            for state in ("think", "work", "send", "reading", "stopping ocr")
+            state in normalized for state in ("think", "work", "send", "reading", "stopping ocr")
         ):
             self.status_label.setStyleSheet("color:#c5b2e8;font-size:10px;font-weight:800;")
         else:

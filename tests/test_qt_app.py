@@ -99,8 +99,6 @@ def test_windows_capture_uses_native_screen_clipping(monkeypatch) -> None:
         assert calls[0][0] == "powershell.exe"
 
 
-
-
 def test_windows_region_script_is_valid_powershell_on_windows() -> None:
     if sys.platform != "win32":
         return
@@ -141,7 +139,6 @@ def test_windows_region_script_is_valid_powershell_on_windows() -> None:
         check=False,
     )
     assert result.returncode == 0, result.stderr or result.stdout
-
 
 
 def test_cpu_ocr_installer_targets_the_interpreter_running_larpy(
@@ -206,7 +203,6 @@ def test_wsl_snapshot_capture_escape_is_a_clean_cancel(monkeypatch) -> None:
     assert qt_app._capture_windows_region_path(convert_to_wsl=True) is None
 
 
-
 def test_api_key_is_saved_without_exposing_or_overwriting_other_settings(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -252,7 +248,6 @@ def test_runtime_factory_uses_the_configured_tokenrouter_settings(tmp_path: Path
     runtime.shutdown()
 
 
-
 def test_snapshot_mini_window_is_compact_and_does_not_take_focus() -> None:
     import os
 
@@ -267,7 +262,6 @@ def test_snapshot_mini_window_is_compact_and_does_not_take_focus() -> None:
 
     mini.close()
     assert app is not None
-
 
 
 def test_capture_restore_reapplies_geometry_without_delayed_reset() -> None:
