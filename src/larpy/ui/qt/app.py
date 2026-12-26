@@ -322,7 +322,10 @@ def _capture_windows_region_path(convert_to_wsl: bool = False) -> str | None:
         else:
             windows_marker_icon = str(marker_icon_path)
 
-    marker_icon_literal = "'" + windows_marker_icon.replace("'", "''") + "'" if windows_marker_icon else "$null"
+    if windows_marker_icon:
+        marker_icon_literal = "'" + windows_marker_icon.replace("'", "''") + "'"
+    else:
+        marker_icon_literal = "$null"
     script = r"""
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
@@ -1344,10 +1347,10 @@ class CompanionWindow(QMainWindow):
                     self._set_reader_status(
                         "Screenshot is attached locally. Install CPU OCR to read its contents."
                     )
-                    self.chat_page_add_bubble(
-                        "assistant",
-                        "Screenshot attached. Local OCR is not installed yet; the image itself is not uploaded to the text model.",
+                    screenshot_notice = "Screenshot attached. Local OCR is not installed yet; " + (
+                        "the image itself is not uploaded to the text model."
                     )
+                    self.chat_page_add_bubble("assistant", screenshot_notice)
                     self._set_status("SNAPSHOT READY")
             if name == "import":
                 self._set_reader_status("Image loaded · run local OCR")
@@ -1391,7 +1394,9 @@ class CompanionWindow(QMainWindow):
                     f"in {result.get('latency_ms', '?')} ms."
                 )
             else:
-                message = result.get("message") or result.get("detail") or "Provider connection failed."
+                message = result.get("message") or result.get("detail")
+                if not message:
+                    message = "Provider connection failed."
             self.connection_feedback.setText(str(message))
             self.connection_feedback.setStyleSheet(
                 f"color:{PALETTE['accent'] if success else PALETTE['danger']};"
@@ -2216,7 +2221,10 @@ class CompanionWindow(QMainWindow):
         self.status_label.setText(compact)
         if "error" in normalized or "attention" in normalized or "storage" in normalized:
             self.status_label.setStyleSheet("color:#e59aaa;font-size:10px;font-weight:800;")
-        elif any(state in normalized for state in ("think", "work", "send", "reading", "stopping ocr")):
+        elif any(
+            state in normalized
+            for state in ("think", "work", "send", "reading", "stopping ocr")
+        ):
             self.status_label.setStyleSheet("color:#c5b2e8;font-size:10px;font-weight:800;")
         else:
             self.status_label.setStyleSheet("color:#9289a3;font-size:10px;font-weight:750;")
