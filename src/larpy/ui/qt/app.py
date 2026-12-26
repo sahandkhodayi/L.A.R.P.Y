@@ -1634,6 +1634,8 @@ class CompanionWindow(QMainWindow):
         if self._empty_state is not None:
             while self.chat_messages_layout.count():
                 item = self.chat_messages_layout.takeAt(0)
+                if item is None:
+                    continue
                 widget = item.widget()
                 if widget is not None:
                     widget.deleteLater()
@@ -1676,6 +1678,8 @@ class CompanionWindow(QMainWindow):
         if self._empty_state is not None:
             while self.chat_messages_layout.count():
                 item = self.chat_messages_layout.takeAt(0)
+                if item is None:
+                    continue
                 widget = item.widget()
                 if widget is not None:
                     widget.deleteLater()
@@ -1736,6 +1740,8 @@ class CompanionWindow(QMainWindow):
     def chat_page_render(self, messages: list[dict[str, Any]]) -> None:
         while self.chat_messages_layout.count():
             item = self.chat_messages_layout.takeAt(0)
+            if item is None:
+                continue
             widget = item.widget()
             if widget is not None:
                 widget.deleteLater()
@@ -2308,7 +2314,13 @@ def run_from_environment(argv: list[str] | None = None) -> int:
         return 1
 
     try:
-        app = QApplication.instance() or QApplication(argv or sys.argv)
+        existing_app = QApplication.instance()
+        if existing_app is None:
+            app = QApplication(argv or sys.argv)
+        elif isinstance(existing_app, QApplication):
+            app = existing_app
+        else:
+            raise RuntimeError("A non-GUI Qt application already exists.")
     except ImportError as exc:
         print(
             "The native desktop UI requires PySide6 Essentials. "

@@ -230,15 +230,15 @@ class Pix2TextEngine:
                 f"(using the same Python environment as L.A.R.P.Y.)."
             )
         if process.returncode != 0:
-            detail = stderr.strip().splitlines()
-            summary = detail[-1] if detail else f"Worker exited with code {process.returncode}."
+            error_lines = stderr.strip().splitlines()
+            summary = error_lines[-1] if error_lines else f"Worker exited with code {process.returncode}."
             raise OcrError(f"Local OCR worker failed: {summary}")
 
         try:
             raw_blocks = json.loads(stdout)
         except json.JSONDecodeError as exc:
-            detail = stderr.strip().splitlines()
-            summary = detail[-1] if detail else "The OCR worker returned invalid JSON."
+            error_lines = stderr.strip().splitlines()
+            summary = error_lines[-1] if error_lines else "The OCR worker returned invalid JSON."
             raise OcrError(f"Local OCR returned invalid output: {summary}") from exc
         if isinstance(raw_blocks, Mapping):
             return [raw_blocks]

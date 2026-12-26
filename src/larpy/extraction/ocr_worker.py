@@ -75,7 +75,7 @@ def main(argv: list[str] | None = None) -> int:
             return 11
 
         with contextlib.redirect_stdout(sys.stderr):
-            import torch
+            import torch  # type: ignore[import-not-found]
 
             torch.set_num_threads(2)
             engine = Pix2Text.from_config(
