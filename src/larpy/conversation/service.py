@@ -223,10 +223,12 @@ class ConversationService:
             source=source,
             retry_existing_user=retry_existing_user,
         )
-        if any(message.image_data_url is not None for message in request_messages):
-            if not self._provider.capabilities.supports_vision:
-                raise ProviderResponseError(
-                    "The configured model route does not support image input. Set "
+        if (
+            any(message.image_data_url is not None for message in request_messages)
+            and not self._provider.capabilities.supports_vision
+        ):
+            raise ProviderResponseError(
+                "The configured model route does not support image input. Set "
                     "LARPY_VISION_PROVIDER=openai_compatible and LARPY_VISION_MODEL to an "
                     "image-capable model in your L.A.R.P.Y. environment, then retry. "
                     "Your screenshot remains saved locally."
