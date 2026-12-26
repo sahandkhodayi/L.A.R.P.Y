@@ -2115,7 +2115,7 @@ class CompanionWindow(QMainWindow):
         self.chat_page_add_bubble(
             "assistant",
             "Reading the screenshot locally. This can take longer the first time; "
-            "chat stays available, and you can cancel the read."
+            "chat stays available, and you can cancel the read.",
         )
 
         def run_ocr() -> dict[str, Any]:
