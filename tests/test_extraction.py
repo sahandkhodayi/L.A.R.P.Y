@@ -266,7 +266,6 @@ def test_pix2text_engine_missing_dependency_has_install_hint(
         engine.recognize(image)
 
 
-
 def test_ocr_worker_distinguishes_missing_pix2text_package(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -276,7 +275,6 @@ def test_ocr_worker_distinguishes_missing_pix2text_package(
 
     assert result == 10
     assert "Pix2Text package is not installed" in capsys.readouterr().err
-
 
 
 def test_ocr_worker_reports_missing_torch_dependency(
@@ -471,15 +469,12 @@ async def test_async_cancellation_propagates(tmp_path: Path) -> None:
         await task
 
 
-
 def test_optional_ocr_stack_pins_known_compatible_transformers_versions() -> None:
     import tomllib
     from pathlib import Path
 
     project = tomllib.loads(
-        (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(
-            encoding="utf-8"
-        )
+        (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8")
     )
     ocr_requirements = project["project"]["optional-dependencies"]["ocr"]
 
@@ -490,9 +485,9 @@ def test_optional_ocr_stack_pins_known_compatible_transformers_versions() -> Non
 def test_cpu_ocr_installer_checks_pix2text_import_compatibility() -> None:
     from pathlib import Path
 
-    installer = (
-        Path(__file__).resolve().parents[1] / "scripts" / "install-ocr-cpu.sh"
-    ).read_text(encoding="utf-8")
+    installer = (Path(__file__).resolve().parents[1] / "scripts" / "install-ocr-cpu.sh").read_text(
+        encoding="utf-8"
+    )
 
     assert "from transformers.utils import is_tf_available" in installer
     assert "from pix2text import Pix2Text" in installer

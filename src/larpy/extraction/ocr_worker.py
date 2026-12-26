@@ -68,8 +68,7 @@ def main(argv: list[str] | None = None) -> int:
             return 11
         except ImportError as exc:
             print(
-                "Pix2Text is installed, but its imports failed: "
-                f"{type(exc).__name__}: {exc}",
+                f"Pix2Text is installed, but its imports failed: {type(exc).__name__}: {exc}",
                 file=sys.stderr,
             )
             traceback.print_exc(file=sys.stderr)
@@ -97,8 +96,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     except ModuleNotFoundError as exc:
         print(
-            "A local OCR runtime dependency is missing: "
-            f"{exc.name or 'unknown module'} ({exc}).",
+            f"A local OCR runtime dependency is missing: {exc.name or 'unknown module'} ({exc}).",
             file=sys.stderr,
         )
         traceback.print_exc(file=sys.stderr)

@@ -191,9 +191,7 @@ class Pix2TextEngine:
                 self._stop_process(process)
                 raise OcrError("Local OCR was cancelled.")
             try:
-                stdout, stderr = process.communicate(
-                    timeout=_PIX2TEXT_PROCESS_TIMEOUT
-                )
+                stdout, stderr = process.communicate(timeout=_PIX2TEXT_PROCESS_TIMEOUT)
                 stdout = stdout or ""
                 stderr = stderr or ""
             except subprocess.TimeoutExpired as exc:

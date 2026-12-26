@@ -15,9 +15,7 @@ from larpy.ui.qt import app as qt_app
 def test_powershell_lookup_uses_windows_system_path_when_not_on_wsl_path(
     monkeypatch,
 ) -> None:
-    expected = Path(
-        "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
-    )
+    expected = Path("/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe")
     monkeypatch.setattr(qt_app.shutil, "which", lambda _name: None)
     monkeypatch.setattr(Path, "is_file", lambda self: self == expected)
 
@@ -37,9 +35,7 @@ def test_powershell_lookup_explains_how_to_enable_wsl_interop(monkeypatch) -> No
         raise AssertionError("Missing PowerShell should produce a useful WSL hint.")
 
 
-def test_windows_capture_uses_native_screen_clipping(
-    monkeypatch
-) -> None:
+def test_windows_capture_uses_native_screen_clipping(monkeypatch) -> None:
     windows_path = r"C:\Users\pc\AppData\Local\Temp\larpy-snapshot-test.png"
     linux_path = "/mnt/c/Users/pc/AppData/Local/Temp/larpy-snapshot-test.png"
     is_native_windows = qt_app.sys.platform == "win32"
@@ -47,9 +43,7 @@ def test_windows_capture_uses_native_screen_clipping(
     expected_path = windows_path if is_native_windows else linux_path
     calls: list[list[str]] = []
 
-    monkeypatch.setattr(
-        qt_app, "_find_powershell_executable", lambda: "powershell.exe"
-    )
+    monkeypatch.setattr(qt_app, "_find_powershell_executable", lambda: "powershell.exe")
     icon_windows_path = r"C:\repo\assets\icon.ico"
     native_icon_path = str(qt_app._asset_path("icon.ico"))
 
@@ -90,15 +84,11 @@ def test_windows_capture_uses_native_screen_clipping(
                 command, 0, stdout=windows_path + "\n", stderr=""
             )
         assert command == ["wslpath", "-u", windows_path]
-        return qt_app.subprocess.CompletedProcess(
-            command, 0, stdout=linux_path + "\n", stderr=""
-        )
+        return qt_app.subprocess.CompletedProcess(command, 0, stdout=linux_path + "\n", stderr="")
 
     monkeypatch.setattr(qt_app.subprocess, "run", fake_run)
 
-    assert qt_app._capture_windows_region_path(
-        convert_to_wsl=convert_to_wsl
-    ) == expected_path
+    assert qt_app._capture_windows_region_path(convert_to_wsl=convert_to_wsl) == expected_path
     expected_calls = 3 if convert_to_wsl else 1
     assert len(calls) == expected_calls
     if convert_to_wsl:
@@ -121,10 +111,7 @@ def test_windows_region_script_is_valid_powershell_on_windows() -> None:
         node.value.value
         for node in ast.walk(tree)
         if isinstance(node, ast.Assign)
-        and any(
-            isinstance(target, ast.Name) and target.id == "script"
-            for target in node.targets
-        )
+        and any(isinstance(target, ast.Name) and target.id == "script" for target in node.targets)
         and isinstance(node.value, ast.Constant)
         and isinstance(node.value.value, str)
     )
@@ -198,9 +185,7 @@ def test_native_windows_snapshot_keeps_the_windows_image_path(monkeypatch) -> No
         calls.append(command)
         assert command[0] == "powershell.exe"
         assert "-STA" in command
-        return qt_app.subprocess.CompletedProcess(
-            command, 0, stdout=windows_path + "\n", stderr=""
-        )
+        return qt_app.subprocess.CompletedProcess(command, 0, stdout=windows_path + "\n", stderr="")
 
     monkeypatch.setattr(qt_app.subprocess, "run", fake_run)
 
@@ -240,9 +225,7 @@ def test_api_key_is_saved_without_exposing_or_overwriting_other_settings(
     assert sum(line.startswith("LARPY_API_KEY=") for line in lines) == 1
 
 
-def test_api_key_writer_rejects_empty_or_whitespace_values(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_api_key_writer_rejects_empty_or_whitespace_values(tmp_path: Path, monkeypatch) -> None:
     config = tmp_path / ".larpy" / ".env"
     monkeypatch.setattr(qt_app, "_user_env_path", lambda: config)
 
