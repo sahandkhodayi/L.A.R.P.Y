@@ -256,9 +256,10 @@ public static class LarpyClipboardSequence {
 '@
 
 $LARPY_MARKER_ICON = $null
+
+function Invoke-LarpyCapture {
 $markerForm = $null
 $markerImage = $null
-
 try {
     # This marker is a real Windows top-level window, not a WSLg/Wayland
     # surface. WS_EX_NOACTIVATE + SWP_NOACTIVATE keep it out of the way.
@@ -348,8 +349,7 @@ try {
             $hostSeen -and
             (([LarpyClipboardSequence]::GetAsyncKeyState(0x1B) -band 0x8000) -ne 0)
         ) {
-            [Console]::WriteLine('CANCELLED')
-            exit 0
+            return 'CANCELLED'
         }
 
         $current = [LarpyClipboardSequence]::GetClipboardSequenceNumber()
@@ -365,15 +365,13 @@ try {
                     )
                     $image.Save($path, [Drawing.Imaging.ImageFormat]::Png)
                     $image.Dispose()
-                    [Console]::WriteLine($path)
-                    exit 0
+                    return $path
                 }
             } catch {
                 # Clipboard image formats can be delayed-rendered by Windows; retry.
             }
             if ([DateTime]::UtcNow -gt $clipboardChangedAt.AddSeconds(10)) {
-                [Console]::WriteLine('CANCELLED')
-                exit 0
+                return 'CANCELLED'
             }
         }
 
@@ -386,16 +384,14 @@ try {
                 $hostClosedAt = [DateTime]::UtcNow
             } elseif ([DateTime]::UtcNow -gt $hostClosedAt.AddSeconds(1.5)) {
                 # Windows closed the selector without placing an image on the clipboard.
-                [Console]::WriteLine('CANCELLED')
-                exit 0
+                return 'CANCELLED'
             }
         } elseif ([DateTime]::UtcNow -gt $startupDeadline) {
             throw 'Windows Snipping Tool did not start its screen-clipping selector.'
         }
     }
 
-    [Console]::Error.WriteLine('Windows screen clipping timed out.')
-    exit 124
+    return 'TIMED_OUT'
 } finally {
     if ($null -ne $markerForm) {
         $markerForm.Close()
@@ -405,6 +401,19 @@ try {
         $markerImage.Dispose()
     }
 }
+}
+
+$captureResult = Invoke-LarpyCapture
+if ($captureResult -eq 'CANCELLED') {
+    [Console]::WriteLine('CANCELLED')
+    exit 0
+}
+if ($captureResult -eq 'TIMED_OUT') {
+    [Console]::Error.WriteLine('Windows screen clipping timed out.')
+    exit 124
+}
+[Console]::WriteLine([string]$captureResult)
+
 """
     script = script.replace(
         "$LARPY_MARKER_ICON = $null",
@@ -1714,13 +1723,19 @@ class CompanionWindow(QMainWindow):
             self._run_task("cancel_turn", self.runtime.cancel_turn)
 
     def _new_conversation(self) -> None:
-        if self._streaming:
-            self._set_status("STOP THE CURRENT REPLY FIRST")
+        if self._streaming or self._turn_start_pending:
+            self._set_status("WAIT FOR THE CURRENT REPLY")
             return
         self._run_task("new_conversation", self.runtime.new_conversation)
 
     def _load_conversation(self, conversation_id: int) -> None:
-        self._run_task("load_conversation", lambda: self.runtime.load_conversation(conversation_id))
+        if self._streaming or self._turn_start_pending:
+            self._set_status("WAIT FOR THE CURRENT REPLY")
+            return
+        self._run_task(
+            "load_conversation",
+            lambda: self.runtime.load_conversation(conversation_id),
+        )
 
     def _show_history(self) -> None:
         menu = QMenu(self)

@@ -11,7 +11,7 @@ from pathlib import Path
 from larpy import __version__
 from larpy.config import Settings, load_env_file
 from larpy.conversation.service import ConversationService
-from larpy.errors import LarpyError
+from larpy.errors import LarpyError, StorageError
 from larpy.providers import create_provider
 from larpy.storage.sqlite import SQLiteConversationStore
 from larpy.ui.app import LarpyApp
@@ -89,6 +89,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             file=sys.stderr,
         )
         print(str(exc), file=sys.stderr)
+        return 1
+    except StorageError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
         return 1
     except LarpyError as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)

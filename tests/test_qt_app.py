@@ -48,7 +48,8 @@ def test_windows_capture_uses_native_screen_clipping(
     icon_windows_path = r"C:\repo\assets\icon.ico"
 
     def fake_is_file(path):
-        return str(path) == linux_path or str(path).endswith("assets/icon.ico")
+        normalized = str(path).replace("\\", "/")
+        return str(path) == linux_path or normalized.endswith("assets/icon.ico")
 
     monkeypatch.setattr(Path, "is_file", fake_is_file)
 
@@ -384,3 +385,13 @@ def test_api_failure_after_partial_text_is_visible_in_chat() -> None:
 
     assert "**Request interrupted**" in source
     assert "The partial reply was not saved." in source
+
+
+def test_conversation_switch_is_blocked_while_turn_start_is_pending() -> None:
+    new_chat = inspect.getsource(qt_app.CompanionWindow._new_conversation)
+    load_chat = inspect.getsource(qt_app.CompanionWindow._load_conversation)
+
+    assert "self._streaming or self._turn_start_pending" in new_chat
+    assert "self._streaming or self._turn_start_pending" in load_chat
+    assert "WAIT FOR THE CURRENT REPLY" in new_chat
+    assert "WAIT FOR THE CURRENT REPLY" in load_chat
