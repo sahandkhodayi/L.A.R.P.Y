@@ -231,7 +231,10 @@ class Pix2TextEngine:
             )
         if process.returncode != 0:
             error_lines = stderr.strip().splitlines()
-            summary = error_lines[-1] if error_lines else f"Worker exited with code {process.returncode}."
+            if error_lines:
+                summary = error_lines[-1]
+            else:
+                summary = f"Worker exited with code {process.returncode}."
             raise OcrError(f"Local OCR worker failed: {summary}")
 
         try:
