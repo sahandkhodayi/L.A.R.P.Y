@@ -257,7 +257,8 @@ def test_pix2text_engine_missing_dependency_has_install_hint(
 
     def missing_dependency(_path: Path):
         raise OcrUnavailableError(
-            'Pix2Text is not installed. Install the optional local OCR extra: pip install -e ".[ocr]"'
+            "Pix2Text is not installed. Install the optional local OCR extra: "
+            'pip install -e ".[ocr]"'
         )
 
     monkeypatch.setattr(engine, "_recognize_isolated", missing_dependency)
@@ -315,7 +316,10 @@ def test_ocr_worker_reports_missing_transitive_dependency(
 
     def fail_pix2text_import(name, *args, **kwargs):
         if name == "pix2text":
-            raise ModuleNotFoundError("No module named 'missing_runtime_lib'", name="missing_runtime_lib")
+            raise ModuleNotFoundError(
+                "No module named 'missing_runtime_lib'",
+                name="missing_runtime_lib",
+            )
         return original_import(name, *args, **kwargs)
 
     monkeypatch.setattr("importlib.util.find_spec", lambda _name: object())

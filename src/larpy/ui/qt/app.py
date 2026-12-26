@@ -8,14 +8,42 @@ source of truth for provider calls, local storage, capture, and OCR.
 from __future__ import annotations
 
 import base64
+import contextlib
 import os
 import shutil
 import subprocess
 import sys
 import traceback
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
+
+from PySide6.QtCore import QObject, QPoint, QRunnable, QSize, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtGui import QIcon, QPixmap, QTextCursor
+from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QFileDialog,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QMenu,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QScrollArea,
+    QSizeGrip,
+    QSizePolicy,
+    QStackedWidget,
+    QTextBrowser,
+    QVBoxLayout,
+    QWidget,
+)
 
 from larpy import __version__
 from larpy.capture import CaptureStore, create_capture_manager
@@ -28,33 +56,6 @@ from larpy.providers import create_provider
 from larpy.reader import ReaderService
 from larpy.storage.sqlite import SQLiteConversationStore
 from larpy.ui.desktop.controller import DesktopRuntime, RuntimeInfo
-
-from PySide6.QtCore import QPoint, QSize, QRunnable, Qt, QThreadPool, QTimer, Signal, QObject
-from PySide6.QtGui import QIcon, QPixmap, QTextCursor
-from PySide6.QtWidgets import (
-    QApplication,
-    QDialog,
-    QFrame,
-    QGridLayout,
-    QHBoxLayout,
-    QInputDialog,
-    QMenu,
-    QLabel,
-    QLineEdit,
-    QMainWindow,
-    QMessageBox,
-    QPlainTextEdit,
-    QPushButton,
-    QScrollArea,
-    QSizeGrip,
-    QSizePolicy,
-    QStackedWidget,
-    QTextBrowser,
-    QVBoxLayout,
-    QWidget,
-    QFileDialog,
-)
-
 PALETTE = {
     "bg": "#09090d", "surface": "#111119", "surface_2": "#171622",
     "surface_3": "#211c2b", "line": "#30283e", "text": "#f4f0ff",
@@ -65,34 +66,116 @@ PALETTE = {
 APP_STYLE = """
 * { font-family: "Segoe UI", "Inter", sans-serif; }
 QWidget { color: #e9e5f1; font-size: 13px; }
-QFrame#shell { background: #0b0b0f; border: 1px solid #292631; border-radius: 16px; }
+QFrame#shell {
+    background: #0b0b0f;
+    border: 1px solid #292631;
+    border-radius: 16px;
+}
 QFrame#topbar { background: transparent; border: 0; }
 QLabel { background: transparent; }
-QLabel#brand { color: #f2eef8; font-size: 13px; font-weight: 800; letter-spacing: 1.4px; }
-QLabel#status { color: #a99ac8; background: transparent; font-size: 10px; font-weight: 750; }
+QLabel#brand {
+    color: #f2eef8;
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 1.4px;
+}
+QLabel#status {
+    color: #a99ac8;
+    background: transparent;
+    font-size: 10px;
+    font-weight: 750;
+}
 QLabel#muted { color: #9993a8; }
 QLabel#small { color: #90899f; font-size: 10px; }
-QLabel#section-title { color: #c5bdd4; font-size: 10px; font-weight: 750; letter-spacing: 1.2px; }
-QPushButton { color: #e6e1ee; background: #17151d; border: 1px solid #302b3a; border-radius: 9px; padding: 8px 11px; font-weight: 600; }
+QLabel#section-title {
+    color: #c5bdd4;
+    font-size: 10px;
+    font-weight: 750;
+    letter-spacing: 1.2px;
+}
+QPushButton {
+    color: #e6e1ee;
+    background: #17151d;
+    border: 1px solid #302b3a;
+    border-radius: 9px;
+    padding: 8px 11px;
+    font-weight: 600;
+}
 QPushButton:hover { background: #211d2b; border-color: #514466; }
 QPushButton:pressed { background: #100e15; }
-QPushButton:disabled { color: #6d6877; background: #121117; border-color: #25212c; }
-QPushButton#primary { color: #140f1d; background: #b6a0e8; border: 1px solid #b6a0e8; font-weight: 750; }
-QPushButton#primary:hover { background: #c7b5f0; border-color: #c7b5f0; }
-QPushButton#quiet { color: #bdb5ce; background: transparent; border-color: transparent; }
-QPushButton#quiet:hover { color: #f2eef8; background: #1d1926; border-color: #302b3a; }
-QPushButton#window-control { color: #968da4; background: transparent; border: 0; border-radius: 7px; min-width: 25px; max-width: 25px; min-height: 24px; max-height: 24px; padding: 0; }
-QPushButton#window-control:hover { color: #f2eef8; background: #211d2b; }
+QPushButton:disabled {
+    color: #6d6877;
+    background: #121117;
+    border-color: #25212c;
+}
+QPushButton#primary {
+    color: #140f1d;
+    background: #b6a0e8;
+    border: 1px solid #b6a0e8;
+    font-weight: 750;
+}
+QPushButton#primary:hover {
+    background: #c7b5f0;
+    border-color: #c7b5f0;
+}
+QPushButton#quiet {
+    color: #bdb5ce;
+    background: transparent;
+    border-color: transparent;
+}
+QPushButton#quiet:hover {
+    color: #f2eef8;
+    background: #1d1926;
+    border-color: #302b3a;
+}
+QPushButton#window-control {
+    color: #968da4;
+    background: transparent;
+    border: 0;
+    border-radius: 7px;
+    min-width: 25px;
+    max-width: 25px;
+    min-height: 24px;
+    max-height: 24px;
+    padding: 0;
+}
+QPushButton#window-control:hover {
+    color: #f2eef8;
+    background: #211d2b;
+}
 QPushButton#close-control:hover { color: #fff; background: #642c43; }
-QPushButton#quick-prompt { color: #c7bddb; background: #131119; border: 1px solid #302b3a; border-radius: 9px; padding: 8px 10px; font-size: 11px; font-weight: 600; }
-QPushButton#quick-prompt:hover { color: #f2eef8; background: #211c2b; border-color: #665581; }
-QLineEdit, QPlainTextEdit { color: #eeeaf5; background: #111017; border: 1px solid #302b3a; border-radius: 10px; padding: 9px; selection-background-color: #665581; }
+QPushButton#quick-prompt {
+    color: #c7bddb;
+    background: #131119;
+    border: 1px solid #302b3a;
+    border-radius: 9px;
+    padding: 8px 10px;
+    font-size: 11px;
+    font-weight: 600;
+}
+QPushButton#quick-prompt:hover {
+    color: #f2eef8;
+    background: #211c2b;
+    border-color: #665581;
+}
+QLineEdit, QPlainTextEdit {
+    color: #eeeaf5;
+    background: #111017;
+    border: 1px solid #302b3a;
+    border-radius: 10px;
+    padding: 9px;
+    selection-background-color: #665581;
+}
 QLineEdit:focus, QPlainTextEdit:focus { border-color: #8774ad; }
 QTextBrowser { color: #e9e5f1; background: transparent; border: 0; padding: 0; }
 QScrollArea { background: #0b0b0f; border: 0; }
 QScrollArea QWidget#chatMessages { background: #0b0b0f; }
 QScrollBar:vertical { width: 6px; background: transparent; margin: 3px; }
-QScrollBar::handle:vertical { background: #393244; border-radius: 3px; min-height: 24px; }
+QScrollBar::handle:vertical {
+    background: #393244;
+    border-radius: 3px;
+    min-height: 24px;
+}
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QFrame#card { background: #111017; border: 1px solid #302b3a; border-radius: 13px; }
 QFrame#message-user { background: #211a2d; border: 1px solid #3b304e; border-radius: 12px; }
@@ -105,7 +188,14 @@ QMenu::item:selected { background: #30263d; }
 QToolTip { color: #f2eef8; background: #211c2b; border: 1px solid #514663; padding: 5px; }
 QMessageBox { background: #111017; color: #e9e5f1; }
 QMessageBox QLabel { color: #e9e5f1; min-width: 340px; }
-QMessageBox QPushButton { color: #e9e5f1; background: #211c2b; border: 1px solid #514663; border-radius: 8px; padding: 7px 16px; min-width: 70px; }
+QMessageBox QPushButton {
+    color: #e9e5f1;
+    background: #211c2b;
+    border: 1px solid #514663;
+    border-radius: 8px;
+    padding: 7px 16px;
+    min-width: 70px;
+}
 """
 
 
@@ -140,7 +230,10 @@ def _record_exception(context: str, exc: BaseException) -> str:
         print(f"{context}: {summary}", file=sys.stderr)
         print(formatted, file=sys.stderr)
         print(f"Could not write the error log: {log_error}", file=sys.stderr)
-        return f"{summary}\n\nThe full traceback could not be saved; run L.A.R.P.Y. from a terminal."
+        return (
+            f"{summary}\n\n"
+            "The full traceback could not be saved; run L.A.R.P.Y. from a terminal."
+        )
 
 
 def _write_user_api_key(api_key: str) -> Path:
@@ -920,16 +1013,39 @@ class CompanionWindow(QMainWindow):
 
         tools_menu = QMenu(self)
         study_actions = (
-            ("Explain step by step", "Explain this topic or problem step by step, starting with the intuition: "),
-            ("Build a study plan", "Build a realistic study plan for this goal or exam: "),
-            ("Summarize into notes", "Turn this material into concise, structured study notes: "),
-            ("Quiz me", "Quiz me on this topic one question at a time. Wait for my answer before giving the next question: "),
-            ("Make flashcards", "Create concise question-and-answer flashcards from this material: "),
-            ("Break a task into steps", "Break this goal into concrete steps. Help me work through them one at a time: "),
+            (
+                "Explain step by step",
+                "Explain this topic or problem step by step, starting "
+                "with the intuition: ",
+            ),
+            (
+                "Build a study plan",
+                "Build a realistic study plan for this goal or exam: ",
+            ),
+            (
+                "Summarize into notes",
+                "Turn this material into concise, structured study notes: ",
+            ),
+            (
+                "Quiz me",
+                "Quiz me on this topic one question at a time. Wait for "
+                "my answer before giving the next question: ",
+            ),
+            (
+                "Make flashcards",
+                "Create concise question-and-answer flashcards from this material: ",
+            ),
+            (
+                "Break a task into steps",
+                "Break this goal into concrete steps. Help me work through "
+                "them one at a time: ",
+            ),
         )
         for label, prompt in study_actions:
             action = tools_menu.addAction(label)
-            action.triggered.connect(lambda _checked=False, selected=prompt: self._insert_study_prompt(selected))
+            action.triggered.connect(
+                lambda _checked=False, selected=prompt: self._insert_study_prompt(selected)
+            )
         tools_button = QPushButton("Tools ▾")
         tools_button.setObjectName("quiet")
         tools_button.setMenu(tools_menu)
@@ -1024,7 +1140,9 @@ class CompanionWindow(QMainWindow):
         )):
             button = QPushButton(label)
             button.setObjectName("primary" if mode in ("explain", "math_tutor") else "tile")
-            button.clicked.connect(lambda _checked=False, selected=mode: self._send_reader(selected))
+            button.clicked.connect(
+                lambda _checked=False, selected=mode: self._send_reader(selected)
+            )
             mode_grid.addWidget(button, index // 3, index % 3)
         layout.addLayout(mode_grid)
 
@@ -1251,10 +1369,14 @@ class CompanionWindow(QMainWindow):
                         "assistant",
                         "Screenshot captured. I’ve read the text locally — ask me about it."
                     )
-                    self._set_reader_status("Screenshot text is ready and will be included with your next message.")
+                    self._set_reader_status(
+                        "Screenshot text is ready and will be included with your next message."
+                    )
                     self._set_status("SNAPSHOT READY")
                 else:
-                    self._set_reader_status("OCR complete · no text found. You can edit it in Snapshot.")
+                    self._set_reader_status(
+                        "OCR complete · no text found. You can edit it in Snapshot."
+                    )
             else:
                 self._set_reader_status("Page saved locally")
         elif name == "send_reader":
@@ -1262,7 +1384,9 @@ class CompanionWindow(QMainWindow):
             self._set_status("WORKING")
         elif name == "test_connection":
             self.test_connection_button.setEnabled(True)
-            success = result.get("status") == "ok" or bool(result.get("success", result.get("ok", False)))
+            success = result.get("status") == "ok" or bool(
+                result.get("success", result.get("ok", False))
+            )
             if success:
                 message = (
                     f"Connected to {result.get('model', self.settings.model)} "
@@ -1520,7 +1644,10 @@ class CompanionWindow(QMainWindow):
         browser = QTextBrowser()
         browser.setOpenExternalLinks(False)
         browser.setFrameShape(QFrame.Shape.NoFrame)
-        browser.setStyleSheet("QTextBrowser { background: transparent; color: #e9e5f1; border: 0; }")
+        browser.setStyleSheet(
+            "QTextBrowser { background: transparent; color: #e9e5f1; "
+            "border: 0; }"
+        )
         browser.viewport().setStyleSheet("background: transparent;")
         browser.setMinimumWidth(0)
         browser.setMaximumWidth(292)
@@ -1749,7 +1876,11 @@ class CompanionWindow(QMainWindow):
                 identifier = item.get("id")
                 action = menu.addAction(title)
                 if isinstance(identifier, int):
-                    action.triggered.connect(lambda _checked=False, selected=identifier: self._load_conversation(selected))
+                    action.triggered.connect(
+                        lambda _checked=False, selected=identifier: self._load_conversation(
+                            selected
+                        )
+                    )
                 else:
                     action.setEnabled(False)
         menu.exec(self.history_button.mapToGlobal(QPoint(0, self.history_button.height())))
@@ -1887,10 +2018,8 @@ class CompanionWindow(QMainWindow):
         *,
         enabled: bool,
     ) -> None:
-        try:
+        with contextlib.suppress(RuntimeError, TypeError):
             button.clicked.disconnect()
-        except (RuntimeError, TypeError):
-            pass
         button.setText(label)
         button.setEnabled(enabled)
         if callback is not None and enabled:

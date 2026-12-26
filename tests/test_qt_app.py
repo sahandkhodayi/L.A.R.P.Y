@@ -42,14 +42,21 @@ def test_windows_capture_uses_native_screen_clipping(
 ) -> None:
     windows_path = r"C:\Users\pc\AppData\Local\Temp\larpy-snapshot-test.png"
     linux_path = "/mnt/c/Users/pc/AppData/Local/Temp/larpy-snapshot-test.png"
+    is_native_windows = qt_app.sys.platform == "win32"
+    convert_to_wsl = not is_native_windows
+    expected_path = windows_path if is_native_windows else linux_path
     calls: list[list[str]] = []
 
-    monkeypatch.setattr(qt_app, "_find_powershell_executable", lambda: "powershell.exe")
+    monkeypatch.setattr(
+        qt_app, "_find_powershell_executable", lambda: "powershell.exe"
+    )
     icon_windows_path = r"C:\repo\assets\icon.ico"
+    native_icon_path = str(qt_app._asset_path("icon.ico"))
 
     def fake_is_file(path):
         normalized = str(path).replace("\\", "/")
-        return str(path) == linux_path or normalized.endswith("assets/icon.ico")
+        exists_as_capture = str(path) == expected_path
+        return exists_as_capture or normalized.endswith("assets/icon.ico")
 
     monkeypatch.setattr(Path, "is_file", fake_is_file)
 
@@ -75,7 +82,8 @@ def test_windows_capture_uses_native_screen_clipping(
             assert "0x08000000" in script
             assert "0x0050" in script
             assert "Application]::DoEvents()" in script
-            assert icon_windows_path in script
+            expected_icon = icon_windows_path if convert_to_wsl else native_icon_path
+            assert expected_icon in script
             assert "TransparencyKey" not in script
             assert "CopyFromScreen" not in script
             return qt_app.subprocess.CompletedProcess(
@@ -88,11 +96,17 @@ def test_windows_capture_uses_native_screen_clipping(
 
     monkeypatch.setattr(qt_app.subprocess, "run", fake_run)
 
-    assert qt_app._capture_windows_region_path(convert_to_wsl=True) == linux_path
-    assert len(calls) == 3
-    assert calls[0][:2] == ["wslpath", "-w"]
-    assert calls[1][0] == "powershell.exe"
-    assert calls[2] == ["wslpath", "-u", windows_path]
+    assert qt_app._capture_windows_region_path(
+        convert_to_wsl=convert_to_wsl
+    ) == expected_path
+    expected_calls = 3 if convert_to_wsl else 1
+    assert len(calls) == expected_calls
+    if convert_to_wsl:
+        assert calls[0][:2] == ["wslpath", "-w"]
+        assert calls[1][0] == "powershell.exe"
+        assert calls[2] == ["wslpath", "-u", windows_path]
+    else:
+        assert calls[0][0] == "powershell.exe"
 
 
 
