@@ -190,20 +190,47 @@ def _find_powershell_executable() -> str:
     )
 
 
-def _capture_windows_region_path(convert_to_wsl: bool = True) -> str | None:
-    """Use the native Windows snipping experience and return its clipboard image.
+def _capture_windows_region_path(convert_to_wsl: bool = False) -> str | None:
+    """Use Windows Snipping Tool and return its selected image path.
 
-    L.A.R.P.Y. is hidden before this helper starts. The actual selection UI belongs
-    to Windows, so the app does not draw a dimming layer or intercept desktop input.
-    ScreenClippingHost process lifetime lets us distinguish Escape from a slow
-    clipboard render without leaving the app hidden for the full timeout.
+    The WSLg Qt window is hidden by the caller. A tiny, non-activating Win32
+    marker is placed in the bottom-right of the monitor under the pointer, so
+    Wayland cannot recenter it. Windows owns the actual selection UI.
     """
     executable = _find_powershell_executable()
+
+    marker_icon_path = _asset_path("icon.ico")
+    if not marker_icon_path.is_file():
+        marker_icon_path = _asset_path("icon.png")
+    windows_marker_icon = ""
+    if marker_icon_path.is_file():
+        if convert_to_wsl:
+            try:
+                converted_icon = subprocess.run(
+                    ["wslpath", "-w", str(marker_icon_path)],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=True,
+                )
+                windows_marker_icon = converted_icon.stdout.strip()
+            except (OSError, subprocess.SubprocessError):
+                # The marker falls back to a letter if the app icon is unavailable.
+                windows_marker_icon = ""
+        else:
+            windows_marker_icon = str(marker_icon_path)
+
+    marker_icon_literal = (
+        "'" + windows_marker_icon.replace("'", "''") + "'"
+        if windows_marker_icon
+        else "$null"
+    )
     script = r"""
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 Add-Type -TypeDefinition @'
+using System;
 using System.Runtime.InteropServices;
 public static class LarpyClipboardSequence {
     [DllImport("user32.dll")]
@@ -211,74 +238,178 @@ public static class LarpyClipboardSequence {
 
     [DllImport("user32.dll")]
     public static extern short GetAsyncKeyState(int virtualKey);
+
+    [DllImport("user32.dll", EntryPoint = "ShowWindow", SetLastError = true)]
+    public static extern bool ShowWindow(IntPtr window, int command);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowPos", SetLastError = true)]
+    public static extern bool SetWindowPos(
+        IntPtr window, IntPtr insertAfter, int x, int y, int width, int height, uint flags
+    );
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW", SetLastError = true)]
+    public static extern int GetWindowLong(IntPtr window, int index);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongW", SetLastError = true)]
+    public static extern int SetWindowLong(IntPtr window, int index, int value);
 }
 '@
 
-$before = [LarpyClipboardSequence]::GetClipboardSequenceNumber()
-Start-Process 'ms-screenclip:'
-$startedAt = [DateTime]::UtcNow
-$startupDeadline = $startedAt.AddSeconds(15)
-$deadline = $startedAt.AddSeconds(120)
-$hostSeen = $false
-$hostClosedAt = $null
-$clipboardChangedAt = $null
+$LARPY_MARKER_ICON = $null
+$markerForm = $null
+$markerImage = $null
 
-while ([DateTime]::UtcNow -lt $deadline) {
-    Start-Sleep -Milliseconds 100
+try {
+    # This marker is a real Windows top-level window, not a WSLg/Wayland
+    # surface. WS_EX_NOACTIVATE + SWP_NOACTIVATE keep it out of the way.
+    $markerForm = New-Object Windows.Forms.Form
+    $markerForm.FormBorderStyle = [Windows.Forms.FormBorderStyle]::None
+    $markerForm.StartPosition = [Windows.Forms.FormStartPosition]::Manual
+    $markerForm.Size = New-Object Drawing.Size(60, 60)
+    $markerForm.BackColor = [Drawing.Color]::FromArgb(15, 13, 22)
+    $markerForm.ForeColor = [Drawing.Color]::FromArgb(231, 220, 255)
+    $markerForm.ShowInTaskbar = $false
+    $markerForm.TopMost = $true
+    $markerForm.Opacity = 0.96
+    $markerForm.Padding = New-Object Windows.Forms.Padding(6)
+    $markerForm.Text = ''
 
-    if (
-        $hostSeen -and
-        (([LarpyClipboardSequence]::GetAsyncKeyState(0x1B) -band 0x8000) -ne 0)
-    ) {
-        [Console]::WriteLine('CANCELLED')
-        exit 0
-    }
-
-    $current = [LarpyClipboardSequence]::GetClipboardSequenceNumber()
-    if ($current -ne $before) {
-        if ($null -eq $clipboardChangedAt) {
-            $clipboardChangedAt = [DateTime]::UtcNow
-        }
+    $picture = New-Object Windows.Forms.PictureBox
+    $picture.Dock = [Windows.Forms.DockStyle]::Fill
+    $picture.SizeMode = [Windows.Forms.PictureBoxSizeMode]::Zoom
+    $picture.BackColor = $markerForm.BackColor
+    if ($null -ne $LARPY_MARKER_ICON -and [IO.File]::Exists($LARPY_MARKER_ICON)) {
         try {
-            $image = [Windows.Forms.Clipboard]::GetImage()
-            if ($null -ne $image) {
-                $path = Join-Path $env:TEMP (
-                    'larpy-snapshot-' + [Guid]::NewGuid().ToString('N') + '.png'
-                )
-                $image.Save($path, [Drawing.Imaging.ImageFormat]::Png)
-                $image.Dispose()
-                [Console]::WriteLine($path)
-                exit 0
+            if ([IO.Path]::GetExtension($LARPY_MARKER_ICON).ToLowerInvariant() -eq '.ico') {
+                $markerIcon = [Drawing.Icon]::ExtractAssociatedIcon($LARPY_MARKER_ICON)
+                if ($null -ne $markerIcon) {
+                    $markerImage = $markerIcon.ToBitmap()
+                    $markerIcon.Dispose()
+                }
+            } else {
+                $markerImage = [Drawing.Image]::FromFile($LARPY_MARKER_ICON)
             }
         } catch {
-            # Clipboard image formats can be delayed-rendered by Windows; retry.
+            $markerImage = $null
         }
-        if ([DateTime]::UtcNow -gt $clipboardChangedAt.AddSeconds(10)) {
+    }
+    if ($null -ne $markerImage) {
+        $picture.Image = $markerImage
+        $markerForm.Controls.Add($picture)
+    } else {
+        $letter = New-Object Windows.Forms.Label
+        $letter.Dock = [Windows.Forms.DockStyle]::Fill
+        $letter.Text = 'L'
+        $letter.TextAlign = [Drawing.ContentAlignment]::MiddleCenter
+        $letter.Font = New-Object Drawing.Font('Segoe UI', 22, [Drawing.FontStyle]::Bold)
+        $letter.ForeColor = $markerForm.ForeColor
+        $letter.BackColor = $markerForm.BackColor
+        $markerForm.Controls.Add($letter)
+    }
+
+    $markerShape = New-Object Drawing.Drawing2D.GraphicsPath
+    $markerShape.AddEllipse(0, 0, 60, 60)
+    $markerForm.Region = New-Object Drawing.Region($markerShape)
+    $markerShape.Dispose()
+
+    # Place on the monitor containing the cursor, inside its usable work area.
+    $targetScreen = [Windows.Forms.Screen]::FromPoint([Windows.Forms.Cursor]::Position)
+    $workArea = $targetScreen.WorkingArea
+    $markerX = $workArea.Right - $markerForm.Width - 16
+    $markerY = $workArea.Bottom - $markerForm.Height - 16
+    $markerForm.Location = New-Object Drawing.Point($markerX, $markerY)
+
+    $markerForm.CreateControl()
+    $markerHandle = $markerForm.Handle
+    $extendedStyle = [LarpyClipboardSequence]::GetWindowLong($markerHandle, -20)
+    $extendedStyle = $extendedStyle -bor 0x08000000 -bor 0x00000080 -bor 0x00000020
+    [LarpyClipboardSequence]::SetWindowLong($markerHandle, -20, $extendedStyle) | Out-Null
+    [LarpyClipboardSequence]::SetWindowPos(
+        $markerHandle, [IntPtr](-1), $markerX, $markerY,
+        $markerForm.Width, $markerForm.Height, 0x0050
+    ) | Out-Null
+    [LarpyClipboardSequence]::ShowWindow($markerHandle, 4) | Out-Null
+    [Windows.Forms.Application]::DoEvents()
+
+    $before = [LarpyClipboardSequence]::GetClipboardSequenceNumber()
+    Start-Process 'ms-screenclip:'
+    $startedAt = [DateTime]::UtcNow
+    $startupDeadline = $startedAt.AddSeconds(15)
+    $deadline = $startedAt.AddSeconds(120)
+    $hostSeen = $false
+    $hostClosedAt = $null
+    $clipboardChangedAt = $null
+
+    while ([DateTime]::UtcNow -lt $deadline) {
+        Start-Sleep -Milliseconds 100
+        [Windows.Forms.Application]::DoEvents()
+
+        if (
+            $hostSeen -and
+            (([LarpyClipboardSequence]::GetAsyncKeyState(0x1B) -band 0x8000) -ne 0)
+        ) {
             [Console]::WriteLine('CANCELLED')
             exit 0
+        }
+
+        $current = [LarpyClipboardSequence]::GetClipboardSequenceNumber()
+        if ($current -ne $before) {
+            if ($null -eq $clipboardChangedAt) {
+                $clipboardChangedAt = [DateTime]::UtcNow
+            }
+            try {
+                $image = [Windows.Forms.Clipboard]::GetImage()
+                if ($null -ne $image) {
+                    $path = Join-Path $env:TEMP (
+                        'larpy-snapshot-' + [Guid]::NewGuid().ToString('N') + '.png'
+                    )
+                    $image.Save($path, [Drawing.Imaging.ImageFormat]::Png)
+                    $image.Dispose()
+                    [Console]::WriteLine($path)
+                    exit 0
+                }
+            } catch {
+                # Clipboard image formats can be delayed-rendered by Windows; retry.
+            }
+            if ([DateTime]::UtcNow -gt $clipboardChangedAt.AddSeconds(10)) {
+                [Console]::WriteLine('CANCELLED')
+                exit 0
+            }
+        }
+
+        $clipHosts = @(Get-Process -Name 'ScreenClippingHost' -ErrorAction SilentlyContinue)
+        if ($clipHosts.Count -gt 0) {
+            $hostSeen = $true
+            $hostClosedAt = $null
+        } elseif ($hostSeen) {
+            if ($null -eq $hostClosedAt) {
+                $hostClosedAt = [DateTime]::UtcNow
+            } elseif ([DateTime]::UtcNow -gt $hostClosedAt.AddSeconds(1.5)) {
+                # Windows closed the selector without placing an image on the clipboard.
+                [Console]::WriteLine('CANCELLED')
+                exit 0
+            }
+        } elseif ([DateTime]::UtcNow -gt $startupDeadline) {
+            throw 'Windows Snipping Tool did not start its screen-clipping selector.'
         }
     }
 
-    $clipHosts = @(Get-Process -Name 'ScreenClippingHost' -ErrorAction SilentlyContinue)
-    if ($clipHosts.Count -gt 0) {
-        $hostSeen = $true
-        $hostClosedAt = $null
-    } elseif ($hostSeen) {
-        if ($null -eq $hostClosedAt) {
-            $hostClosedAt = [DateTime]::UtcNow
-        } elseif ([DateTime]::UtcNow -gt $hostClosedAt.AddSeconds(1.5)) {
-            # Windows closed the selector without placing an image on the clipboard.
-            [Console]::WriteLine('CANCELLED')
-            exit 0
-        }
-    } elseif ([DateTime]::UtcNow -gt $startupDeadline) {
-        throw 'Windows Snipping Tool did not start its screen-clipping selector.'
+    [Console]::Error.WriteLine('Windows screen clipping timed out.')
+    exit 124
+} finally {
+    if ($null -ne $markerForm) {
+        $markerForm.Close()
+        $markerForm.Dispose()
+    }
+    if ($null -ne $markerImage) {
+        $markerImage.Dispose()
     }
 }
-
-[Console]::Error.WriteLine('Windows screen clipping timed out.')
-exit 124
 """
+    script = script.replace(
+        "$LARPY_MARKER_ICON = $null",
+        f"$LARPY_MARKER_ICON = {marker_icon_literal}",
+    )
     try:
         result = subprocess.run(
             [
@@ -301,7 +432,7 @@ exit 124
         ) from exc
     except OSError as exc:
         raise RuntimeError(
-            "WSL could not start Windows Snipping Tool. Check Windows process interop."
+            "L.A.R.P.Y. could not start Windows Snipping Tool. Check Windows process interop."
         ) from exc
 
     if result.returncode == 124:
@@ -576,12 +707,21 @@ class ComposerEdit(QPlainTextEdit):
     send_requested = Signal()
 
     def keyPressEvent(self, event: Any) -> None:  # noqa: N802 - Qt override
-        if (
-            event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
-            and not event.modifiers() & Qt.KeyboardModifier.ShiftModifier
-        ):
-            self.send_requested.emit()
+        enter_key = event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+        plain_enter = (
+            enter_key
+            and event.modifiers() in (
+                Qt.KeyboardModifier.NoModifier,
+                Qt.KeyboardModifier.KeypadModifier,
+            )
+        )
+        if plain_enter:
+            event.accept()
+            if not event.isAutoRepeat():
+                self.send_requested.emit()
             return
+        # Shift+Enter keeps Qt's native multiline behavior. Ctrl/Alt/Meta+Enter
+        # and IME-related key events are also left to Qt instead of being sent.
         super().keyPressEvent(event)
 
 
@@ -600,6 +740,7 @@ class CompanionWindow(QMainWindow):
         self._worker_sequence = 0
         self._drag_offset: QPoint | None = None
         self._streaming = False
+        self._turn_start_pending = False
         self._stream_text = ""
         self._stream_display_text = ""
         self._stream_pending_text = ""
@@ -1210,6 +1351,13 @@ class CompanionWindow(QMainWindow):
             self._restore_after_capture()
             self._set_status("SNAPSHOT FAILED")
             self.chat_page_add_bubble("assistant", f"Snapshot failed: {message}")
+        elif name == "start_turn":
+            self._turn_start_pending = False
+            self.chat_send_button.setVisible(True)
+            self.chat_stop_button.setVisible(False)
+            self.chat_page_add_bubble("assistant", f"**Could not send message**\n\n{message}")
+            self.composer.setFocus()
+            self._scroll_chat_to_bottom()
         elif name == "bootstrap":
             self._ocr_install_in_progress = False
             self._configure_ocr_action_buttons()
@@ -1225,6 +1373,7 @@ class CompanionWindow(QMainWindow):
     def _on_backend_event(self, event: dict[str, Any]) -> None:
         event_type = event.get("type")
         if event_type == "turn_started":
+            self._turn_start_pending = False
             self._streaming = True
             self._stream_text = ""
             self._stream_display_text = ""
@@ -1250,28 +1399,59 @@ class CompanionWindow(QMainWindow):
             if self._stream_browser is not None:
                 self._stream_browser.setMarkdown(self._stream_text)
             self._streaming = False
+            self._turn_start_pending = False
+            self._stream_pending_text = ""
             self.chat_send_button.setVisible(True)
             self.chat_stop_button.setVisible(False)
             self._stream_browser = None
             self._apply_state(event)
+            self.composer.setFocus()
             self._set_status("READY")
         elif event_type == "turn_error":
             self._stream_timer.stop()
             self._streaming = False
+            self._turn_start_pending = False
+            self._stream_pending_text = ""
             self.chat_send_button.setVisible(True)
             self.chat_stop_button.setVisible(False)
-            if self._stream_browser is not None and not self._stream_text:
-                self._stream_browser.setPlainText(str(event.get("message", "The request failed.")))
+            message = str(event.get("message", "The request failed."))
+            if self._stream_browser is not None and self._stream_text:
+                # Finish rendering the received text, then make the failure visible.
+                # A partial reply is not a successful/completed assistant response.
+                self._stream_browser.setMarkdown(self._stream_text)
+                self.chat_page_add_bubble(
+                    "assistant",
+                    f"**Request interrupted**\n\n{message}\n\n"
+                    "The partial reply was not saved.",
+                )
+            elif self._stream_browser is not None:
+                self._stream_browser.setMarkdown(f"**Request failed**\n\n{message}")
+            else:
+                self.chat_page_add_bubble(
+                    "assistant", f"**Request failed**\n\n{message}"
+                )
             self._stream_browser = None
+            self.composer.setFocus()
+            self._scroll_chat_to_bottom()
             self._set_status("API ERROR")
         elif event_type == "turn_cancelled":
             self._stream_timer.stop()
             self._streaming = False
+            self._turn_start_pending = False
+            self._stream_pending_text = ""
             self.chat_send_button.setVisible(True)
             self.chat_stop_button.setVisible(False)
-            if self._stream_browser is not None and not self._stream_text:
+            if self._stream_browser is not None and self._stream_text:
+                self._stream_browser.setMarkdown(self._stream_text)
+                self.chat_page_add_bubble(
+                    "assistant",
+                    "Generation stopped. The partial reply was not saved.",
+                )
+            elif self._stream_browser is not None:
                 self._stream_browser.setPlainText("Generation stopped.")
             self._stream_browser = None
+            self.composer.setFocus()
+            self._scroll_chat_to_bottom()
             self._set_status("STOPPED")
         elif event_type == "reader_ocr_started":
             self._set_reader_status("Reading page locally…")
@@ -1511,7 +1691,7 @@ class CompanionWindow(QMainWindow):
 
     def _send_chat(self) -> None:
         text = self.composer.toPlainText().strip()
-        if not text or self._streaming:
+        if not text or self._streaming or self._turn_start_pending:
             return
         if self._pending_snapshot_text:
             text = (
@@ -1520,10 +1700,14 @@ class CompanionWindow(QMainWindow):
             )
             self._pending_snapshot_text = ""
             self._set_reader_status("Screenshot text attached to your message.")
+        self._turn_start_pending = True
         self.composer.clear()
         self.chat_page_add_bubble("user", text)
         self._run_task("start_turn", lambda: self.runtime.start_turn(text))
         self._set_status("SENDING")
+        # A mouse click gives the Send button focus; put keyboard focus back
+        # into the editor immediately so the next typed message is not lost.
+        self.composer.setFocus()
 
     def _cancel_chat(self) -> None:
         if self._streaming:
@@ -1582,10 +1766,11 @@ class CompanionWindow(QMainWindow):
         self.snapshot_button.setEnabled(False)
         self.capture_button.setEnabled(False)
         self._set_status("SNIPPING")
-        self._enter_capture_mode()
-
         is_wsl, _wslg = detect_wsl_environment(os.environ)
-        if sys.platform == "win32" or is_wsl:
+        uses_windows_snipping = sys.platform == "win32" or is_wsl
+        self._enter_capture_mode(host_managed=uses_windows_snipping)
+
+        if uses_windows_snipping:
             QTimer.singleShot(350, self._begin_windows_region_capture)
             return
 
@@ -1596,13 +1781,19 @@ class CompanionWindow(QMainWindow):
             ),
         )
 
-    def _enter_capture_mode(self) -> None:
-        """Hide the full companion and leave only its small mascot in a screen corner."""
+    def _enter_capture_mode(self, *, host_managed: bool = False) -> None:
+        """Hide Qt; Windows/WSL use a real host-side marker to avoid Wayland recentering."""
+        self.hide()
+        if host_managed:
+            # The PowerShell STA capture helper creates the 60px Win32 corner marker.
+            # Do not create a WSLg top-level window: Wayland may recenter it.
+            self._capture_mini = None
+            return
+
         screen = self.screen() or QApplication.primaryScreen()
         available = screen.availableGeometry() if screen is not None else None
         mini = CaptureMiniWindow(self.windowIcon())
         self._capture_mini = mini
-        self.hide()
         if available is not None:
             mini.move(
                 available.right() - mini.width() - 18,
@@ -1638,6 +1829,10 @@ class CompanionWindow(QMainWindow):
             self.setGeometry(saved_geometry)
         self.raise_()
         self.activateWindow()
+        if self.pages.currentIndex() == 0:
+            self.composer.setFocus()
+        elif self.pages.currentIndex() == 1:
+            self.reader_editor.setFocus()
 
     def _set_reader_content(self, extraction: dict[str, Any]) -> None:
         identifier = extraction.get("id")

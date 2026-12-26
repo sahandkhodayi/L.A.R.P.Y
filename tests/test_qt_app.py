@@ -45,10 +45,19 @@ def test_windows_capture_uses_native_screen_clipping(
     calls: list[list[str]] = []
 
     monkeypatch.setattr(qt_app, "_find_powershell_executable", lambda: "powershell.exe")
-    monkeypatch.setattr(Path, "is_file", lambda self: str(self) == linux_path)
+    icon_windows_path = r"C:\repo\assets\icon.ico"
+
+    def fake_is_file(path):
+        return str(path) == linux_path or str(path).endswith("assets/icon.ico")
+
+    monkeypatch.setattr(Path, "is_file", fake_is_file)
 
     def fake_run(command, **kwargs):
         calls.append(command)
+        if command[:2] == ["wslpath", "-w"]:
+            return qt_app.subprocess.CompletedProcess(
+                command, 0, stdout=icon_windows_path + "\n", stderr=""
+            )
         if command[0] == "powershell.exe":
             assert "-STA" in command
             assert kwargs["timeout"] == 135
@@ -59,6 +68,13 @@ def test_windows_capture_uses_native_screen_clipping(
             assert "[Windows.Forms.Clipboard]::GetImage()" in script
             assert "Get-Process -Name 'ScreenClippingHost'" in script
             assert "CANCELLED" in script
+            assert "Screen]::FromPoint" in script
+            assert "WorkingArea" in script
+            assert "SetWindowPos" in script
+            assert "0x08000000" in script
+            assert "0x0050" in script
+            assert "Application]::DoEvents()" in script
+            assert icon_windows_path in script
             assert "TransparencyKey" not in script
             assert "CopyFromScreen" not in script
             return qt_app.subprocess.CompletedProcess(
@@ -71,8 +87,11 @@ def test_windows_capture_uses_native_screen_clipping(
 
     monkeypatch.setattr(qt_app.subprocess, "run", fake_run)
 
-    assert qt_app._capture_windows_region_path() == linux_path
-    assert len(calls) == 2
+    assert qt_app._capture_windows_region_path(convert_to_wsl=True) == linux_path
+    assert len(calls) == 3
+    assert calls[0][:2] == ["wslpath", "-w"]
+    assert calls[1][0] == "powershell.exe"
+    assert calls[2] == ["wslpath", "-u", windows_path]
 
 
 
@@ -184,7 +203,7 @@ def test_wsl_snapshot_capture_escape_is_a_clean_cancel(monkeypatch) -> None:
         ),
     )
 
-    assert qt_app._capture_windows_region_path() is None
+    assert qt_app._capture_windows_region_path(convert_to_wsl=True) is None
 
 
 
@@ -259,3 +278,109 @@ def test_capture_restore_reapplies_geometry_without_delayed_reset() -> None:
     assert "saved_geometry = self._capture_geometry" in source
     assert "self.setGeometry(saved_geometry)" in source
     assert "QTimer.singleShot" not in source
+
+
+def test_composer_only_sends_on_plain_enter_and_preserves_shift_enter() -> None:
+    from PySide6.QtCore import QEvent
+    from PySide6.QtGui import QKeyEvent
+
+    app = qt_app.QApplication.instance() or qt_app.QApplication([])
+    editor = qt_app.ComposerEdit()
+    sent: list[bool] = []
+    editor.send_requested.connect(lambda: sent.append(True))
+
+    plain_enter = QKeyEvent(
+        QEvent.Type.KeyPress,
+        qt_app.Qt.Key.Key_Return,
+        qt_app.Qt.KeyboardModifier.NoModifier,
+        "\r",
+    )
+    editor.keyPressEvent(plain_enter)
+    assert len(sent) == 1
+    assert editor.toPlainText() == ""
+
+    shifted_enter = QKeyEvent(
+        QEvent.Type.KeyPress,
+        qt_app.Qt.Key.Key_Return,
+        qt_app.Qt.KeyboardModifier.ShiftModifier,
+        "\r",
+    )
+    editor.keyPressEvent(shifted_enter)
+    assert len(sent) == 1
+    assert editor.toPlainText() == "\n"
+
+    control_enter = QKeyEvent(
+        QEvent.Type.KeyPress,
+        qt_app.Qt.Key.Key_Return,
+        qt_app.Qt.KeyboardModifier.ControlModifier,
+        "\r",
+    )
+    editor.keyPressEvent(control_enter)
+    assert len(sent) == 1
+    assert app is not None
+
+
+def test_composer_does_not_send_on_enter_key_auto_repeat() -> None:
+    from PySide6.QtCore import QEvent
+    from PySide6.QtGui import QKeyEvent
+
+    app = qt_app.QApplication.instance() or qt_app.QApplication([])
+    editor = qt_app.ComposerEdit()
+    sent: list[bool] = []
+    editor.send_requested.connect(lambda: sent.append(True))
+
+    repeated_enter = QKeyEvent(
+        QEvent.Type.KeyPress,
+        qt_app.Qt.Key.Key_Return,
+        qt_app.Qt.KeyboardModifier.NoModifier,
+        "\r",
+        True,
+        1,
+    )
+    editor.keyPressEvent(repeated_enter)
+    assert sent == []
+    assert editor.toPlainText() == ""
+    assert app is not None
+
+
+def test_snapshot_capture_hides_qt_marker_for_windows_host_capture() -> None:
+    source = inspect.getsource(qt_app.CompanionWindow._enter_capture_mode)
+
+    assert "if host_managed:" in source
+    assert "self.hide()" in source
+    assert "self._capture_mini = None" in source
+    assert "Wayland may recenter it" in source
+
+
+def test_native_snapshot_marker_is_bottom_right_and_non_activating() -> None:
+    source = inspect.getsource(qt_app._capture_windows_region_path)
+
+    assert "Screen]::FromPoint" in source
+    assert "WorkingArea" in source
+    assert "$workArea.Right - $markerForm.Width - 16" in source
+    assert "$workArea.Bottom - $markerForm.Height - 16" in source
+    assert "0x08000000" in source
+    assert "0x00000020" in source
+    assert "0x0050" in source
+    assert "ShowWindow($markerHandle, 4)" in source
+    assert "Start-Process 'ms-screenclip:'" in source
+
+
+def test_windows_snapshot_helper_defaults_to_native_windows_paths() -> None:
+    source = inspect.signature(qt_app._capture_windows_region_path)
+    assert source.parameters["convert_to_wsl"].default is False
+
+
+def test_send_chat_returns_focus_to_composer_and_guards_startup_race() -> None:
+    source = inspect.getsource(qt_app.CompanionWindow._send_chat)
+
+    assert "self._streaming or self._turn_start_pending" in source
+    assert "self._turn_start_pending = True" in source
+    assert "self.composer.setFocus()" in source
+
+
+def test_api_failure_after_partial_text_is_visible_in_chat() -> None:
+    source = inspect.getsource(qt_app.CompanionWindow._on_backend_event)
+
+    assert "**Request interrupted**" in source
+    assert "The partial reply was not saved." in source
