@@ -8,41 +8,8 @@ permissions:
   contents: read
 
 jobs:
-  rust:
-    name: Rust (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Linux desktop build dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev pkg-config
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-
-      - name: Format check
-        run: cargo fmt --all -- --check
-
-      - name: Clippy (warnings are errors)
-        run: cargo clippy --all-targets --all-features -- -D warnings
-
-      - name: Test (all API calls mocked, no API keys or display required)
-        run: cargo test
-
-      - name: Build release binary
-        run: cargo build --release
-
-  python-reference:
-    name: Python reference (${{ matrix.python-version }})
+  python:
+    name: Python + Qt tests (${{ matrix.python-version }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -50,29 +17,58 @@ jobs:
         python-version: ["3.11", "3.12"]
     steps:
       - uses: actions/checkout@v4
-
+      - name: Install system Qt libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libgl1 libxkbcommon0
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-
-      - name: Install retained Python reference with dev dependencies
+      - name: Install app and test dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[dev]"
-
-      - name: Run reference tests
+          python -m pip install -e ".[dev,legacy-webview]"
+      - name: Run tests
+        env:
+          QT_QPA_PLATFORM: offscreen
         run: pytest
-
-      - name: Lint reference
-        run: ruff check src tests api
-
-      - name: Format check reference
-        run: ruff format --check src tests api
-
-      - name: Type check reference
+      - name: Lint
+        run: ruff check src tests api scripts
+      - name: Format check
+        run: ruff format --check src tests api scripts
+      - name: Type check
         run: mypy
+
+  windows-desktop-package:
+    name: Windows portable desktop package
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install package and build dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,desktop-build]"
+      - name: Run Windows UI and backend smoke tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python -m compileall -q src scripts
+          pytest tests/test_qt_app.py tests/test_desktop_runtime.py tests/test_api.py
+      - name: Build portable Windows app
+        shell: pwsh
+        run: ./scripts/package-windows.ps1
+      - name: Upload portable app
+        uses: actions/upload-artifact@v4
+        with:
+          name: LARPY-windows-x64
+          path: |
+            dist/LARPY/**
+            dist/LARPY-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 30

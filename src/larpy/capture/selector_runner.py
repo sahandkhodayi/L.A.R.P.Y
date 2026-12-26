@@ -44,14 +44,14 @@ def select_region_with_tk(
         # Prevent Tkinter from trying to use a headless-friendly backend incorrectly.
         env.setdefault("PYTHONUTF8", "1")
         try:
+            command = [sys.executable]
+            if getattr(sys, "frozen", False):
+                command.append("--larpy-region-selector")
+            else:
+                command.extend(["-m", "larpy.capture.selector"])
+            command.extend([str(image_path), str(output_path)])
             completed = subprocess.run(
-                [
-                    sys.executable,
-                    "-m",
-                    "larpy.capture.selector",
-                    str(image_path),
-                    str(output_path),
-                ],
+                command,
                 capture_output=True,
                 timeout=timeout,
                 check=False,

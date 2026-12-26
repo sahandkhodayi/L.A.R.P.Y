@@ -11,7 +11,7 @@ from pathlib import Path
 from larpy import __version__
 from larpy.config import Settings, load_env_file
 from larpy.conversation.service import ConversationService
-from larpy.errors import LarpyError
+from larpy.errors import LarpyError, StorageError
 from larpy.providers import create_provider
 from larpy.storage.sqlite import SQLiteConversationStore
 from larpy.ui.app import LarpyApp
@@ -27,7 +27,7 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument(
         "--desktop",
         action="store_true",
-        help="Explicitly launch the desktop window.",
+        help="Launch the native Qt desktop companion (the default).",
     )
     mode.add_argument(
         "--tui",
@@ -57,33 +57,44 @@ async def _run(settings: Settings) -> int:
     return 0
 
 
+def _load_environment() -> None:
+    load_env_file(Path.cwd() / ".env")
+    load_env_file(Path.home() / ".larpy" / ".env")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run L.A.R.P.Y. and return a process exit code."""
-    args = build_parser().parse_args(argv)
+    arguments = list(argv) if argv is not None else sys.argv[1:]
+    if arguments[:1] == ["--larpy-region-selector"]:
+        from larpy.capture.selector import main as selector_main
+
+        return selector_main(arguments[1:])
+    args = build_parser().parse_args(arguments)
     try:
-        load_env_file(Path.cwd() / ".env")
-        settings = Settings.from_env()
+        _load_environment()
+        if args.tui:
+            settings = Settings.from_env()
+            return asyncio.run(_run(settings))
+
+        # Import only for the desktop path, keeping the terminal fallback usable
+        # on machines where the optional Qt package has not been installed.
+        from larpy.ui.qt.app import run_from_environment
+
+        forwarded = list(argv) if argv is not None else None
+        return run_from_environment(forwarded)
+    except ImportError as exc:
+        print(
+            "The native desktop UI requires PySide6 Essentials. "
+            "Install the desktop dependencies with: python -m pip install -e .",
+            file=sys.stderr,
+        )
+        print(str(exc), file=sys.stderr)
+        return 1
+    except StorageError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
     except LarpyError as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 2
-    try:
-        if args.tui:
-            return asyncio.run(_run(settings))
-        from larpy.ui.desktop.platform_support import probe_desktop_environment
-        from larpy.ui.desktop.shell import run_desktop
-
-        environment = probe_desktop_environment()
-        if not environment.available:
-            print(f"Desktop UI unavailable: {environment.reason}", file=sys.stderr)
-            print(environment.install_hint, file=sys.stderr)
-            print(
-                "Run `larpy --tui` to use the terminal interface in this environment.",
-                file=sys.stderr,
-            )
-            return 1
-        return run_desktop(settings, environment=environment)
-    except LarpyError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        return 1
     except KeyboardInterrupt:
         return 130

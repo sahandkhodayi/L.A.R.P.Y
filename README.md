@@ -1,349 +1,121 @@
-# L.A.R.P.Y. — Native Rust Desktop AI Companion
+# L.A.R.P.Y. — Desktop AI Companion
 
-L.A.R.P.Y. is a real native desktop personal AI assistant written in **Rust**
-with **Iced** (CPU software renderer, no WebView/HTML/CSS/JS, no GPU required).
-It talks to cloud models through an OpenAI-compatible API (default:
-TokenRouter `https://api.tokenrouter.com/v1`, model
-`deepseek/deepseek-v4.1-flash-1214-free`), stores conversations/Reader pages
-locally in SQLite, includes an original animated native mascot, a native Reader
-workflow, and a separate push-to-talk voice subsystem.
+L.A.R.P.Y. is a small desktop study companion. Chat is the main surface; Snapshot and study tools are built into the conversation flow:
 
-**No Tauri, Electron, pywebview, browser frontend, localhost web UI or hosted
-website is used by the primary application.**
+- **Chat:** a persistent, streaming assistant for learning, problem-solving, planning and questions, with local conversation history.
+- **Snapshot:** capture or import a textbook page, formula, screenshot or error; review locally extracted text/math; then ask the assistant about it.
+- **Study tools:** quick actions for step-by-step explanations, study plans, notes, quizzes, flashcards and breaking goals into steps.
 
-## Quick start
+The current desktop UI is built with **native PySide6 / Qt Widgets**. It is not a website, browser app, WebView, Electron app, Tauri app or terminal-only interface. The default window is a compact floating study assistant that opens directly into chat, not a dashboard. The original Iced/Rust implementation remains in the repository as a separate prototype, but it is not needed to run or package the current app.
 
-### Requirements
+## Run it
 
-- Rust 1.80+ (built/tested with Rust 1.98) and Cargo
-- A TokenRouter / OpenAI-compatible API key (`LARPY_API_KEY`, `.env`, or saved
-  in OS credentials from Settings)
-- Windows 10/11 or Linux/WSLg with a graphical display
-- No GPU and no local model required
+### Windows users — portable app
 
-### Windows (PowerShell)
+Download the `LARPY-windows-x64` artifact from the latest successful **Windows portable desktop package** GitHub Actions run. Extract the ZIP and open `LARPY.exe`.
 
-```powershell
-cargo build --release -p larpy-app
-.\target\release\larpy.exe
-```
+The portable app bundles its Python and Qt runtime. End users do **not** need to install Python, Rust, Cargo, WebView2, or a local LLM. On first launch, enter a TokenRouter API key. L.A.R.P.Y. stores it in the current user's `%USERPROFILE%\\.larpy\\.env` file. The Settings page can test the actual provider connection and replace the key.
 
-Or with an API key in the environment / `.env` in the working directory:
+This is currently a portable ZIP distribution, not a signed MSI or auto-updater. Windows builds are produced by GitHub Actions; the local packaging script is for maintainers.
 
-```powershell
-$env:LARPY_API_KEY = "your-tokenrouter-api-key"
-.\target\release\larpy.exe
-```
+### WSLg / Linux development
 
-You can also add/change the API key in **Settings → Provider & connection**;
-it is stored in Windows Credential Manager and never shown again. See
-[Packaging](#windows-packaging) for building an installer.
-
-### WSLg / Linux
+The app runs as a Linux desktop window through WSLg. From the repository:
 
 ```bash
-cargo run --release -p larpy-app --bin larpy
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -e .
+python -m larpy
 ```
 
-WSLg provides the native window (`DISPLAY`/`WAYLAND_DISPLAY`). If you force the
-X11 backend on a minimal Ubuntu image, install `libxkbcommon-x11-0`; the default
-Wayland path in WSLg works without extra system packages for the software
-renderer. The app never silently falls back to a terminal UI if no desktop is
-available; it prints a clear error and exits.
+On first launch, paste your TokenRouter API key. For a terminal-only environment, run `python -m larpy --tui`.
 
-Headless diagnostics and live provider checks (no window):
+On Windows and WSLg, the Chat Snapshot button hides the full Qt window and opens the **native Windows screen-clipping selector** through a PowerShell STA worker. A tiny L.A.R.P.Y. marker is shown in the bottom-right of the active monitor as a native Win32 window, not a WSLg/Wayland surface, so it cannot be recentered by the compositor. It does not activate or intercept clicks. Windows handles region selection; press **Esc** to cancel, and no custom full-screen overlay is drawn. When capture finishes or is cancelled, the marker closes and the full window returns at its saved size and position in the same restore call; there is no delayed position reset. Screenshot import then completes in the background. The window can be dragged from its title bar and resized with the bottom-right grip. The attachment offers **Read text** when OCR is installed, or **Install OCR (CPU)** when it is missing. That installer targets the exact Python interpreter running L.A.R.P.Y. and checks the actual Pix2Text/Transformers imports. Pix2Text inference runs in a separate, CPU-limited, killable process; use **Cancel read** to stop it. Only extracted text is included with your next chat message; the screenshot itself is not uploaded.
 
-```bash
-cargo run --release -p larpy-app --bin larpy -- --doctor
-larpy --check-connection   # tiny real completion; verifies key/route/model
-larpy --check-streaming    # one real streaming SSE completion
-```
+## API configuration
 
-`--doctor` prints storage schema/migration counts, credential source,
-OCR/voice engine availability and platform/WSLg notes without printing keys.
-`--check-connection` and `--check-streaming` require a configured key and make
-a real request; automated tests never call paid/real endpoints.
+Default provider settings:
 
-## Configuration
-
-`.env` in the current directory is loaded without overriding existing
-environment variables. Existing variables take precedence. API keys are never
-committed, logged, shown again in the UI, or written to SQLite/preferences.
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `LARPY_API_KEY` | — | Bearer key. Stored in env/`.env`, or OS credentials from Settings. |
-| `LARPY_PROVIDER` | `openai_compatible` | Provider adapter. |
-| `LARPY_BASE_URL` | `https://api.tokenrouter.com/v1` | OpenAI-compatible base URL. Remote hosts require `https://`; plain `http://` only for loopback (`localhost`, `127.0.0.0/8`, `::1`). IPv4-mapped IPv6 loopback forms are rejected. |
-| `LARPY_MODEL` | `deepseek/deepseek-v4.1-flash-1214-free` | Model id. The default TokenRouter route is text-only. |
-| `LARPY_DB_PATH` | `~/.larpy/larpy.db` | SQLite database (auto-migrates existing Python schema v1–v3 to v4 without data loss). |
-| `LARPY_REQUEST_TIMEOUT` | `60` | Request/idle timeout seconds (0 < t ≤ 600). |
-| `LARPY_SYSTEM_PROMPT` | built-in | Override system prompt (empty disables it). |
-| `LARPY_HOTKEY` | `Ctrl+Shift+Space` | Global show/hide hotkey on native Windows; in-app shortcut hint elsewhere (global registration is Windows-only). |
-| `LARPY_PYTHON` | `python3`/`python` | Interpreter for optional Pix2Text OCR and faster-whisper workers. |
-| `LARPY_OCR_TIMEOUT` | `180` | Optional OCR worker timeout seconds. |
-| `LARPY_WHISPER_MODEL` | `base` | Local CPU faster-whisper model name. |
-| `LARPY_STT_TIMEOUT` | `300` | Optional STT worker timeout seconds. |
-| `LARPY_LOG` | `warn` | Tracing filter for stderr diagnostics. |
-
-Provider settings edited in the desktop app are persisted as local preferences
-when the corresponding environment variables are not explicitly set.
-
-API key storage precedence at startup: environment/`.env` first, then OS
-credential store (Windows Credential Manager on Windows; Linux kernel keyring
-via the `keyring` crate's `linux-native` backend on Linux). If the OS store is
-unavailable when saving a key, the UI clearly warns that the key is active for
-this session only. Headless/development environments can always use
-`LARPY_API_KEY`.
-
-## Native desktop experience
-
-- **Compact companion:** floating window defaulting to ~420×640 (resizable,
-  remembers size and position, optional Always on top, expanded ~920×700
-  toggle). Compact header shows the mascot, live assistant state, new chat,
-  history, Reader, Settings, expand, minimize and close.
-- **Conversation:** clean message stream with persistent SQLite conversations,
-  history overlay with search/new/switch/rename/delete, streaming replies with
-  Stop (`Esc`), copy actions, native Markdown rendering with code blocks and
-  LaTeX-to-Unicode math, partial replies kept visible as `partial · not saved`
-  and never persisted. Multiline composer (`Enter` send, `Shift+Enter` newline)
-  with Reader, Capture, Voice and Send/Stop controls.
-- **Quick actions:** Ask L.A.R.P.Y., Capture & Read, Math Tutor, Explain,
-  Summarize, Study / Quiz — each routes into the real chat/Reader workflow and
-  prompts for the instruction, rather than being a decorative shortcut.
-- **Reader workspace:** Capture & Read hides the window and opens a native
-  region selector (Windows frozen-desktop overlay; Linux `slurp`+`grim` /
-  `scrot` / `maim` / ImageMagick where installed; WSLg explains that host-app capture is
-  unavailable), or import an image (in-app native file picker or drag-and-drop
-  image onto the window). The crop opens in Reader, local OCR runs automatically
-  when the optional isolated Python Pix2Text worker is available, and the page
-  shows preview with zoom/Fit, OCR progress, confidence warnings, editable
-  Markdown/LaTeX and a rendered math preview. Manual editing always works when
-  OCR is unavailable. Save/delete pages locally and pick study modes **Explain /
-  Math Tutor / Solve / Summarize / Quiz / Ask**, then explicitly **Send to
-  model** — only the reviewed text is sent; images stay local.
-- **Settings:** provider base URL/model, API key input (write-only), real
-  **Test connection** (tiny completion; only this shows Verified), **Discover
-  models** (never claims verified connectivity), honest error categories with
-  `Retry-After`, themes Midnight/Phosphor/Amber (explicit Midnight dark default),
-  reduce motion, Always on top, global-hotkey status/warnings, voice consent &
-  engines, TTS rate/voice/language, local data paths and shortcuts.
-- **Global hotkeys (Windows):** native `RegisterHotKey` handles show/hide
-  (`LARPY_HOTKEY`, default `Ctrl+Shift+Space`) and quick capture
-  (`Ctrl+Shift+S`), with in-use/invalid combinations surfaced in Settings.
-  Linux/WSLg and other platforms use in-app shortcuts while focused
-  (`Ctrl+Shift+V` push-to-talk, `Ctrl+Shift+S` capture).
-- **Accessibility & motion:** high-contrast dark themes, keyboard shortcuts,
-  visible focus/borders, descriptive labels, reduced-motion mode that freezes
-  mascot animation while preserving distinct state poses. Screen-reader
-  semantics are limited by Iced 0.13 (see ADR-001).
-- **Responsive** layout: starts compact (~420×640, minimum 360×480) with the
-  wider two-column Reader composition and roomier chat appearing above 740 px
-  (expanded ~920×700); history is an overlay drawer, not a persistent sidebar.
-
-### Original character: Lark, the lantern-archivist
-
-The companion is an original vector character drawn natively with Iced Canvas
-(no image/JS/WebView): a hooded desk companion with a diamond crest, visor eyes,
-fin-wings and a responsive core. States:
-
-| State | Visual behavior |
+| Setting | Default |
 | --- | --- |
-| `IDLE` | Subtle breathing + occasional blink, slow orbit dot |
-| `LISTENING` | Pulse rings, raised fins, visible microphone indicator |
-| `THINKING` | Orbit progression + visor scan line |
-| `SPEAKING` | Animated voice bars in the core |
-| `WORKING` | Rotating progress dots |
-| `ERROR` | Red X eyes + alert mark |
-| `OFFLINE` | Dimmed closed eyes + disconnected slash |
+| Provider | OpenAI-compatible TokenRouter |
+| Base URL | `https://api.tokenrouter.com/v1` |
+| Model | `deepseek/deepseek-v4.1-flash-1214-free` |
+| Inference | Cloud API; no local LLM or GPU required |
 
-States are driven by real application events (streaming, capture/OCR/reading,
-speaking, failures/offline), not decorative toggles. Artwork/icon files live in
-`assets/` (`icon.png`, `icon.ico`, `mascot.svg`).
+The model route is treated as **text-only**. L.A.R.P.Y. does not upload screenshots to it or claim image understanding. The Snapshot flow is explicit: capture/import → local chat attachment → optional **Read text** action → review extracted Markdown/LaTeX → send a question. Only extracted text is sent to the text API.
 
-## Voice interaction
+Configure the app with:
 
-Voice is a separate replaceable subsystem (`crates/larpy-voice`). The
-TokenRouter configured route is **text-only**: raw audio is never sent to it.
+- `LARPY_API_KEY` — API key (or enter it in the first-run dialog / Settings).
+- `LARPY_PROVIDER` — currently `openai_compatible`.
+- `LARPY_BASE_URL` — defaults to TokenRouter's OpenAI-compatible endpoint.
+- `LARPY_MODEL` — defaults to `deepseek/deepseek-v4.1-flash-1214-free`.
+- `LARPY_DB_PATH` — optional SQLite path; default is `~/.larpy/larpy.db`.
+- `LARPY_REQUEST_TIMEOUT` — request timeout in seconds; default is `60`.
 
-- Explicit push-to-talk only: hold the composer Voice button, click it quickly
-  to toggle, or use `Ctrl+Shift+V` while the window is focused (the default
-  Windows global `Ctrl+Shift+Space` is reserved for show/hide). No always-on
-  microphone or background recording.
-- First use requires explicit microphone consent via a disclosure modal; consent
-  is stored in preferences and can be revoked in Settings.
-- **Recognition** (separate adapter): optional local CPU `faster-whisper`
-  worker (`pip install -e ".[voice]"`); audio is transcribed locally and not
-  stored. English (`en-US → en`) and Persian (`fa-IR → fa`) are passed through
-  where the engine supports them.
-- Recognized transcript is shown in the conversation/composer and can auto-send
-  through the normal provider interface (toggle in Settings) or stay in the
-  composer for review.
-- **Synthesis** (separate adapter): Windows `System.Speech` via PowerShell;
-  Linux `espeak-ng`/`espeak`/`spd-say` when installed. Auto-speak is optional;
-  **Stop speaking** / `Esc` stops immediately by terminating the local process.
-- **Microphone capture:** Windows WASAPI via `cpal` (target-specific);
-  Linux/WSLg via `parecord`, `arecord`, or `ffmpeg -f pulse` when installed.
-  If an engine/tool is missing the UI shows the exact reason and install hint
-  instead of faking availability.
+A root `.env` is supported for development. The first-run dialog saves the key to the per-user `~/.larpy/.env` configuration file and does not display it again. Keep both files out of source control.
 
-In this development WSLg environment no microphone/STT/TTS engines are
-installed except `ffmpeg`; therefore real speech IO was not executed here and
-the UI reports recognition/synthesis unavailable. The state machine, consent,
-PTT flow, language mapping, stop-speaking and error behavior are tested with
-mock adapters. Windows voice paths compile only on Windows and remain to be
-validated on a native Windows machine.
+## Snapshot and OCR
 
-## Reader, OCR and math
+Snapshot supports local image import, preview, capture through the platform backend, an editable Markdown/LaTeX text area, local page saving and study actions: Explain, Math Tutor, Solve, Notes, Quiz and Ask.
 
-- Image import/preview/save are fully native Rust (`image` crate + Iced).
-- OCR remains an optional isolated Python **Pix2Text** worker behind the
-  `OcrEngine` trait (`pip install -e ".[ocr]"`). This is not a claim that OCR
-  was rewritten in Rust; the main app never requires Python for chat, storage,
-  settings, UI or Reader preview/editing/saving.
-- Local CPU OCR preserves text + LaTeX, reading order, block confidence and
-  low-confidence/unknown-block warnings. Images are never uploaded.
-- **Math rendering:** native preview converts common LaTeX (fractions, roots,
-  superscripts/subscripts, Greek letters, operators, `\text`, `\sum` limits…)
-  to readable Unicode typography. Raw LaTeX stays editable and is sent to the
-  model. This is not a full TeX/KaTeX layout engine (documented limitation).
-- WSLg cannot capture Windows-host windows; screen capture is reported
-  unavailable there. On native Windows, capture uses a frozen-desktop region
-  selector (drag a rectangle; Esc/right-click cancels; multi-monitor/DPI-aware
-  Win32 GDI). On Linux desktops, region capture uses `slurp`+`grim` (Wayland)
-  or `scrot`/`maim`/ImageMagick `import` (X11) when installed. Image import always
-  works. Native Windows capture has not been runtime-tested in this Linux
-  environment.
+The OCR engine is **Pix2Text**, CPU-only and optional. OCR is not run during capture: a screenshot appears in Chat immediately. When the OCR extra is missing, choose **Install OCR (CPU)** on the attachment to install CPU PyTorch first and Pix2Text second into the same environment that launched L.A.R.P.Y.; the install runs in a background worker. Then choose **Read text** to start local inference. On Linux/WSL, inference is isolated in a killable child process with a 210-second hard limit and a Cancel read control. **Do not install `.[ocr]` directly on Linux before installing CPU PyTorch.** Recent PyTorch Linux wheels on the default PyPI index can bundle CUDA 13 and NVIDIA libraries, which are unnecessary for this CPU OCR workflow.
 
-## Windows packaging
+From the activated project virtual environment, run:
+
+```bash
+bash scripts/install-ocr-cpu.sh
+```
+
+The script installs `torch` and `torchvision` from the official CPU-only PyTorch wheel index first, installs the OCR extra second, runs `pip check`, and verifies both the Pix2Text import and `transformers.utils.is_tf_available`. The OCR extra pins `transformers==4.57.6` and `huggingface-hub==0.36.2` because newer Transformers releases can break Pix2Text's imports. The script also verifies that `torch.version.cuda` is `None`. Pix2Text may still download its own recognition model weights the first time **Read text** is used; those are separate from CUDA runtimes.
+
+Without the OCR extra, Snapshot capture/preview and manual text entry still work; the attachment offers **Install OCR (CPU)** instead of pretending local reading is available. The base Windows portable artifact currently packages the chat/Qt runtime but does not bundle Pix2Text's ML stack yet.
+
+## Design direction
+
+- Compact frameless desktop window that opens directly into chat.
+- Black/charcoal surfaces with a restrained violet accent. No permanent mascot hero screen, dashboard or decorative animation; the robot appears only as a tiny, non-focus-stealing corner marker during Snapshot capture.
+- Snapshot is a tool, not the home screen. Study actions live in a small Tools menu beside the chat composer.
+- Streaming, cancellation, history and SQLite persistence are handled by the existing `DesktopRuntime` and `ConversationService`.
+- No voice/microphone workflow in the current UI.
+
+## Maintainer build
+
+Python 3.11+ is required only on the machine that builds the app.
+
+```bash
+python -m pip install -e ".[desktop-build]"
+```
+
+On Windows PowerShell:
 
 ```powershell
-# Build release executable
-cargo build --release -p larpy-app
-
-# Optional: stage distribution folder / installer (requires Inno Setup ISCC for installer)
-powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1
+powershell -ExecutionPolicy Bypass -File scripts\\package-windows.ps1
 ```
 
-`packaging\larpy.iss` is an Inno Setup script for a per-user installer,
-Start-menu shortcut and app icon (`assets\icon.ico`). The window icon is also
-embedded at runtime from `assets\icon.png`. The packaged app is a normal native
-Windows executable; no WebView2 or browser runtime is required.
+This creates `dist\\LARPY\\LARPY.exe` and `dist\\LARPY-windows-x64.zip`. GitHub Actions runs tests and uploads the portable Windows folder/ZIP as the `LARPY-windows-x64` artifact.
 
-## Linux / WSLg launch
+## Code map
+
+- `src/larpy/ui/qt/app.py` — native Qt chat-first companion, Snapshot page, study tools, styling and first-run setup.
+- `src/larpy/ui/desktop/controller.py` — background asyncio runtime, streaming events, chat/Reader operations.
+- `src/larpy/conversation/` — provider-neutral conversation orchestration and persistence.
+- `src/larpy/providers/` — OpenAI-compatible TokenRouter client and SSE streaming.
+- `src/larpy/storage/` — local SQLite conversations and Reader records.
+- `src/larpy/capture/` and `src/larpy/extraction/` — explicit capture/import and OCR formatting.
+- `crates/` — retained Rust/Iced prototype; not required for the current desktop app.
+
+## Tests
 
 ```bash
-cargo run --release -p larpy-app --bin larpy
-# optional desktop entry / local install:
-./scripts/install-linux.sh
-```
-
-WSLg notes and limitations:
-
-- WSLg displays Linux GUI windows on the Windows desktop; WSLg cannot capture
-  arbitrary Windows-host application windows, so screen capture is marked
-  unavailable there. Import an image or run L.A.R.P.Y. natively on Windows.
-- Global OS hotkey registration is Windows-only in this build; Linux/WSLg
-  uses in-app shortcuts while focused (`Ctrl+Shift+V` toggles push-to-talk,
-  `Ctrl+Shift+S` captures, `Ctrl+K` history).
-- On Wayland/WSLg, Iced's client-side decoration helper (`sctk-adwaita`) may
-  print `XDG Settings Portal did not return response in time: timeout: 100ms,
-  key: color-scheme`. This is a harmless one-shot decoration color query from
-  the Wayland backend (not L.A.R.P.Y.'s theme, which is the explicit Midnight
-  dark palette) and does not block startup or affect unrelated errors.
-- No GPU is required; tiny-skia renders on CPU via software. If forcing X11
-  instead of Wayland on minimal images, `libxkbcommon-x11-0` may be needed.
-
-## Architecture and decision records
-
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — crates, data flow, storage
-  migrations, provider behavior, Reader/OCR/voice, security/privacy.
-- [`docs/ADR-001-native-ui.md`](docs/ADR-001-native-ui.md) — Slint vs Iced
-  evaluation, spike evidence (Slint/Fontconfig build failure; Iced software
-  renderer working in WSLg), trade-offs and accessibility/licensing notes.
-- [`docs/LEGACY_PYTHON_README.md`](docs/LEGACY_PYTHON_README.md) — preserved
-  legacy Python/Web/TUI documentation retained as reference while migration
-  continues.
-
-Crate layout:
-
-```text
-crates/
-  larpy-core/      models, validated config, state machine, conversation service, traits
-  larpy-provider/  OpenAI-compatible/TokenRouter client, SSE parser, cancellation, redaction
-  larpy-storage/   SQLite store, migrations v1→v4, preferences/legacy desktop.json import
-  larpy-reader/    image validation/import/preview, OCR trait + Pix2Text worker, formatter, math
-  larpy-platform/  keyring/env secrets, screen capture, external links, WSL/WSLg detection
-  larpy-voice/     recorder/STT/TTS adapters, consent-gated push-to-talk service
-  larpy-ui/        Iced views, theme tokens, Canvas mascot, Markdown renderer, backend bridge
-  larpy-app/       `larpy` binary (`--doctor`, `--check-connection`, `--check-streaming`)
-```
-
-## Tests and checks
-
-Rust (no real API keys/payments; mock local HTTP servers for provider tests):
-
-```bash
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --all-features -- -D warnings
-cargo test --workspace
-cargo build --workspace
-```
-
-The legacy Python suite remains preserved and passing (including the
-IPv4-mapped IPv6 loopback regression test):
-
-```bash
+python -m pip install -e ".[dev,legacy-webview]"
 pytest
-ruff check src tests api
-ruff format --check src tests api
+ruff check src tests api scripts
+ruff format --check src tests api scripts
 mypy
 ```
 
-GitHub Actions runs both the Rust job and the existing Python 3.11/3.12 + Node
-frontend checks. CI uses mocked HTTP transports and requires no API key.
-
-## Migration state and limitations
-
-- **Rust is primary.** Chat, streaming, cancellation, conversation history,
-  SQLite migrations, preferences, secure credentials, Reader preview/edit/save,
-  OCR boundary, voice state/adapter layer and the native desktop UI are in Rust.
-- **Temporarily Python-based (optional workers only):** Pix2Text OCR and
-  faster-whisper speech-to-text remain optional local Python workers behind
-  stable Rust traits; the app runs without Python for all other features.
-- **Tools/agent foundation:** `larpy-core::tools` and `AgentOrchestrator`
-  provide typed tool schemas, allowlists, per-call approval gates for sensitive
-  tools, shell/exec-name prohibition, timeouts, output caps and cancellation.
-  Only read-only local tools are registered now; provider-native tool-calling
-  transport is not wired into chat yet (follow-up work).
-- **Legacy web/Python files:** the hosted web deployment/client architecture
-  (`index.html`, `api/`, `render.yaml`, `requirements-api.txt`) and the Python
-  desktop shell are retired from the product path and must not be extended.
-  They are retained temporarily as working reference artifacts for the
-  existing Python tests until Rust parity is finalized; the Rust app never
-  loads them. The Python `--tui` remains available in the legacy package.
-- **Known limitations:**
-  - Iced 0.13 screen-reader/accessibility semantics are limited (keyboard,
-    contrast, focus and reduced-motion are provided).
-  - Native math preview is a lightweight LaTeX-to-Unicode formatter, not full
-    TeX/KaTeX layout.
-  - Screen capture is unavailable from WSLg (it cannot capture Windows-host
-    windows) and reports that honestly. Native Windows region-capture overlay/
-    GDI paths and Windows global-hotkey registration still require native
-    Windows runtime verification; Linux region capture depends on installed
-    desktop tools.
-  - No system tray or background startup mode; closing the window exits the
-    app. Global show/hide and quick-capture hotkeys are registered with Win32
-    `RegisterHotKey` on native Windows; Linux/WSLg falls back to in-app
-    shortcuts while focused.
-  - Real microphone/STT/TTS engines were not available in this WSLg environment
-    (tests use mocks; UI reports unavailable); Windows-specific voice capture/
-    System.Speech paths and native Windows execution must be validated on a
-    Windows machine (this environment is Linux/WSLg).
-  - Provider calls have no automatic retry/backoff; rate limits show
-    `Retry-After` and manual retry. Partial replies are never persisted.
-  - Model switches in Settings are stored as local preferences; `/model`-style
-    session commands belong to the legacy TUI.
-  - Live verification in this environment is reported in the final delivery
-    notes; run `larpy --check-connection` / `--check-streaming` to verify your
-    own route (key is never printed).
+Tests use mocked provider transports and do not require a live API key. The Settings connection test is an explicit live request to the configured provider.
