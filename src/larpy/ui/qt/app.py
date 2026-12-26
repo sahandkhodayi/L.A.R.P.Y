@@ -57,7 +57,6 @@ from larpy.reader import ReaderService
 from larpy.storage.sqlite import SQLiteConversationStore
 from larpy.ui.desktop.controller import DesktopRuntime, RuntimeInfo
 
-
 PALETTE = {
     "bg": "#09090d", "surface": "#111119", "surface_2": "#171622",
     "surface_3": "#211c2b", "line": "#30283e", "text": "#f4f0ff",
