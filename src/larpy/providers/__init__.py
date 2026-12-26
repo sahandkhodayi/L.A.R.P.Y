@@ -22,6 +22,11 @@ def create_provider(settings: Settings) -> ChatProvider:
             base_url=settings.base_url,
             api_key=settings.api_key,
             timeout=settings.request_timeout,
+            vision_model=(
+                settings.vision_model
+                if settings.vision_provider == "openai_compatible"
+                else None
+            ),
         )
     raise ConfigError(
         f"Unsupported provider {settings.provider!r}. Supported providers: openai_compatible."

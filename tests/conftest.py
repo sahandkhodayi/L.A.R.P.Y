@@ -44,10 +44,16 @@ def chunks_handler(
 class FakeProvider:
     """In-memory ChatProvider double for service and UI tests."""
 
-    def __init__(self, handler: StreamHandler | None = None) -> None:
+    def __init__(
+        self,
+        handler: StreamHandler | None = None,
+        *,
+        supports_vision: bool = False,
+    ) -> None:
         self._handlers: deque[StreamHandler] = deque()
         if handler is not None:
             self._handlers.append(handler)
+        self._supports_vision = supports_vision
         self.requests: list[ProviderCall] = []
         self.closed = False
 
@@ -57,7 +63,10 @@ class FakeProvider:
 
     @property
     def capabilities(self) -> ProviderCapabilities:
-        return ProviderCapabilities(supports_streaming=True, supports_vision=False)
+        return ProviderCapabilities(
+            supports_streaming=True,
+            supports_vision=self._supports_vision,
+        )
 
     def push(self, handler: StreamHandler) -> None:
         self._handlers.append(handler)

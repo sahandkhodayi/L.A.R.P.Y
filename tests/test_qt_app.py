@@ -395,3 +395,22 @@ def test_failed_api_request_restores_original_prompt_without_overwriting_new_inp
     assert "not self.composer.toPlainText().strip()" in source
     assert "self.composer.setPlainText(self._last_submitted_text)" in source
     assert "cursor.movePosition(QTextCursor.MoveOperation.End)" in source
+
+
+def test_chat_snapshot_send_uses_image_turn_and_never_appends_extracted_text() -> None:
+    send_source = inspect.getsource(qt_app.CompanionWindow._send_chat)
+    attachment_source = inspect.getsource(
+        qt_app.CompanionWindow.chat_page_add_snapshot_attachment
+    )
+
+    assert "runtime.start_image_turn" in send_source
+    assert "runtime.start_turn" in send_source
+    assert "_pending_snapshot_text" not in send_source
+    assert "Read text" not in attachment_source
+    assert "_configure_snapshot_read_button" not in attachment_source
+    assert "image itself is not uploaded" not in send_source
+
+    image_page_source = inspect.getsource(qt_app.CompanionWindow._build_reader_page)
+    assert "Run local OCR" not in image_page_source
+    assert "Install OCR" not in image_page_source
+    assert "Read text" not in image_page_source

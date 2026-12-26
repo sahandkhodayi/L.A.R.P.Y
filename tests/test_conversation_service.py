@@ -3,9 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
+import io
 from collections.abc import AsyncIterator, Sequence
+from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
+from PIL import Image
 
 from larpy.config import DEFAULT_MODEL
 from larpy.conversation.service import ConversationService
@@ -20,6 +26,7 @@ from larpy.models import (
     ChatMessage,
     Conversation,
     ConversationSummary,
+    MessageSource,
     Role,
     StoredMessage,
     StreamComplete,
@@ -54,6 +61,34 @@ async def collect_turn(service: ConversationService, text: str) -> list[str]:
 
 def stored_pairs(store: SQLiteConversationStore, conversation_id: int) -> list[tuple[Role, str]]:
     return [(message.role, message.content) for message in store.get_messages(conversation_id)]
+
+def create_image_extraction(
+    store: SQLiteConversationStore, tmp_path: Path
+) -> tuple[int, bytes, MessageSource]:
+    buffer = io.BytesIO()
+    Image.new("RGB", (4, 3), (12, 34, 56)).save(buffer, format="PNG")
+    image_bytes = buffer.getvalue()
+    image_path = tmp_path / "captured.png"
+    image_path.write_bytes(image_bytes)
+    extraction = store.create_extraction(
+        capture_id="a" * 32,
+        captured_at=datetime.now(UTC),
+        source_kind="screen_region",
+        source_label="Screenshot",
+        image_sha256=hashlib.sha256(image_bytes).hexdigest(),
+        width=4,
+        height=3,
+    )
+    store.set_extraction_image(
+        extraction.id,
+        image_path=str(image_path),
+        image_sha256=extraction.image_sha256,
+    )
+    return (
+        extraction.id,
+        image_bytes,
+        MessageSource(kind="image", label=extraction.source_label, extraction_id=extraction.id),
+    )
 
 
 async def test_first_turn_streams_and_persists(
@@ -735,3 +770,69 @@ def test_provider_capabilities_default_to_no_reasoning() -> None:
 
     capabilities = ProviderCapabilities()
     assert capabilities.supports_reasoning is False
+
+
+async def test_image_message_is_multimodal_persisted_and_retry_is_idempotent(
+    store: SQLiteConversationStore, tmp_path: Path
+) -> None:
+    provider = FakeProvider(supports_vision=True)
+    provider.push(chunks_handler("Partial", error=ProviderConnectionError("connection dropped")))
+    provider.push(chunks_handler("Vision reply"))
+    provider.push(chunks_handler("Follow-up reply"))
+    service = make_service(store, provider)
+    extraction_id, image_bytes, source = create_image_extraction(store, tmp_path)
+    question = "Explain this screenshot."
+    expected_data_url = "data:image/png;base64," + base64.b64encode(image_bytes).decode("ascii")
+
+    with pytest.raises(ProviderConnectionError, match="connection dropped"):
+        _ = [chunk async for chunk in service.stream_reply(question, source=source)]
+
+    conversation = service.conversation
+    assert conversation is not None
+    persisted_after_failure = store.get_messages(conversation.id)
+    assert len(persisted_after_failure) == 1
+    assert persisted_after_failure[0].role is Role.USER
+    assert persisted_after_failure[0].source == source
+    linked = store.get_extraction(extraction_id)
+    assert linked is not None
+    assert linked.conversation_id == conversation.id
+    assert linked.message_id == persisted_after_failure[0].id
+
+    chunks = [chunk async for chunk in service.stream_reply(question, source=source)]
+    assert chunks == ["Vision reply"]
+    persisted_after_retry = store.get_messages(conversation.id)
+    assert [message.role for message in persisted_after_retry] == [Role.USER, Role.ASSISTANT]
+    assert persisted_after_retry[0].content == question
+
+    retry_message = provider.requests[1].messages[-1]
+    assert retry_message.image_data_url == expected_data_url
+    wire_content = retry_message.to_wire()["content"]
+    assert isinstance(wire_content, list)
+    assert wire_content[0] == {"type": "text", "text": question}
+    assert wire_content[1] == {
+        "type": "image_url",
+        "image_url": {"url": expected_data_url},
+    }
+
+    _ = [chunk async for chunk in service.stream_reply("What else can you see?")]
+    follow_up_image = next(
+        message
+        for message in provider.requests[2].messages
+        if message.image_data_url is not None
+    )
+    assert follow_up_image.role is Role.USER
+    assert follow_up_image.image_data_url == expected_data_url
+
+
+async def test_image_message_is_rejected_by_text_only_provider_without_persisting(
+    store: SQLiteConversationStore, tmp_path: Path, fake_provider: FakeProvider
+) -> None:
+    service = make_service(store, fake_provider)
+    _extraction_id, _image_bytes, source = create_image_extraction(store, tmp_path)
+
+    with pytest.raises(ProviderResponseError, match="does not support image input"):
+        _ = [chunk async for chunk in service.stream_reply("Describe this.", source=source)]
+
+    assert service.conversation is None
+    assert fake_provider.requests == []
+    assert store.list_conversations() == []

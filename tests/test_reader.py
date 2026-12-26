@@ -333,3 +333,25 @@ def test_reader_service_state_lists_and_warnings_serialization(tmp_path: Path) -
         assert reader.state()["extractions"][0]["warning_count"] == 1
     finally:
         store.close()
+
+
+def test_prepare_image_for_chat_persists_original_without_running_ocr(tmp_path: Path) -> None:
+    reader, store, capture_store, engine = make_reader(tmp_path)
+    try:
+        imported = reader.import_data_url(make_data_url(), filename="screen.png")
+        extraction = extraction_of(imported)
+        extraction_id = extraction["id"]
+        original_temp_path = capture_store.require_temp_path(extraction["capture_id"])
+        original_bytes = original_temp_path.read_bytes()
+
+        prepared = reader.prepare_image_for_chat(extraction_id)
+
+        assert prepared.image_path is not None
+        saved_path = Path(prepared.image_path)
+        assert saved_path.is_file()
+        assert saved_path.read_bytes() == original_bytes
+        assert capture_store.temp_path(extraction["capture_id"]) is None
+        assert store.get_extraction(extraction_id) == prepared
+        assert engine.paths == []
+    finally:
+        store.close()

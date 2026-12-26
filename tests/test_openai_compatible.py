@@ -10,6 +10,7 @@ from typing import Any
 import httpx
 import pytest
 
+from larpy.config import Settings
 from larpy.errors import (
     ConfigError,
     ProviderAuthError,
@@ -26,6 +27,7 @@ from larpy.models import (
     StreamEvent,
     TextDelta,
 )
+from larpy.providers import create_provider
 from larpy.providers.openai_compatible import OpenAICompatibleProvider
 
 SSE_HEADERS = {"content-type": "text/event-stream; charset=utf-8"}
@@ -893,3 +895,19 @@ async def test_aclose_is_idempotent() -> None:
     provider = content_provider(chunk_event("ok") + DONE)
     await provider.aclose()
     await provider.aclose()
+
+
+async def test_provider_factory_enables_only_explicitly_configured_vision_route() -> None:
+    text_only = create_provider(Settings(api_key=API_KEY))
+    assert text_only.capabilities.supports_vision is False
+    await text_only.aclose()
+
+    with_vision = create_provider(
+        Settings(
+            api_key=API_KEY,
+            vision_provider="openai_compatible",
+            vision_model="provider/image-capable-model",
+        )
+    )
+    assert with_vision.capabilities.supports_vision is True
+    await with_vision.aclose()
