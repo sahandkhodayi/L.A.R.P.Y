@@ -409,3 +409,12 @@ def test_conversation_switch_is_blocked_while_turn_start_is_pending() -> None:
     assert "self._streaming or self._turn_start_pending" in load_chat
     assert "WAIT FOR THE CURRENT REPLY" in new_chat
     assert "WAIT FOR THE CURRENT REPLY" in load_chat
+
+
+def test_failed_api_request_restores_original_prompt_without_overwriting_new_input() -> None:
+    source = inspect.getsource(qt_app.CompanionWindow._on_backend_event)
+
+    assert "self._last_submitted_text" in source
+    assert "not self.composer.toPlainText().strip()" in source
+    assert "self.composer.setPlainText(self._last_submitted_text)" in source
+    assert "cursor.movePosition(QTextCursor.MoveOperation.End)" in source

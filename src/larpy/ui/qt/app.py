@@ -56,6 +56,8 @@ from larpy.providers import create_provider
 from larpy.reader import ReaderService
 from larpy.storage.sqlite import SQLiteConversationStore
 from larpy.ui.desktop.controller import DesktopRuntime, RuntimeInfo
+
+
 PALETTE = {
     "bg": "#09090d", "surface": "#111119", "surface_2": "#171622",
     "surface_3": "#211c2b", "line": "#30283e", "text": "#f4f0ff",
@@ -843,6 +845,7 @@ class CompanionWindow(QMainWindow):
         self._drag_offset: QPoint | None = None
         self._streaming = False
         self._turn_start_pending = False
+        self._last_submitted_text = ""
         self._stream_text = ""
         self._stream_display_text = ""
         self._stream_pending_text = ""
@@ -1489,6 +1492,8 @@ class CompanionWindow(QMainWindow):
             self.chat_send_button.setVisible(True)
             self.chat_stop_button.setVisible(False)
             self.chat_page_add_bubble("assistant", f"**Could not send message**\n\n{message}")
+            if not self.composer.toPlainText().strip() and self._last_submitted_text:
+                self.composer.setPlainText(self._last_submitted_text)
             self.composer.setFocus()
             self._scroll_chat_to_bottom()
         elif name == "bootstrap":
@@ -1533,6 +1538,7 @@ class CompanionWindow(QMainWindow):
                 self._stream_browser.setMarkdown(self._stream_text)
             self._streaming = False
             self._turn_start_pending = False
+            self._last_submitted_text = ""
             self._stream_pending_text = ""
             self.chat_send_button.setVisible(True)
             self.chat_stop_button.setVisible(False)
@@ -1564,6 +1570,11 @@ class CompanionWindow(QMainWindow):
                     "assistant", f"**Request failed**\n\n{message}"
                 )
             self._stream_browser = None
+            if not self.composer.toPlainText().strip() and self._last_submitted_text:
+                self.composer.setPlainText(self._last_submitted_text)
+                cursor = self.composer.textCursor()
+                cursor.movePosition(QTextCursor.MoveOperation.End)
+                self.composer.setTextCursor(cursor)
             self.composer.setFocus()
             self._scroll_chat_to_bottom()
             self._set_status("API ERROR")
@@ -1583,6 +1594,11 @@ class CompanionWindow(QMainWindow):
             elif self._stream_browser is not None:
                 self._stream_browser.setPlainText("Generation stopped.")
             self._stream_browser = None
+            if not self.composer.toPlainText().strip() and self._last_submitted_text:
+                self.composer.setPlainText(self._last_submitted_text)
+                cursor = self.composer.textCursor()
+                cursor.movePosition(QTextCursor.MoveOperation.End)
+                self.composer.setTextCursor(cursor)
             self.composer.setFocus()
             self._scroll_chat_to_bottom()
             self._set_status("STOPPED")
@@ -1837,6 +1853,7 @@ class CompanionWindow(QMainWindow):
             self._pending_snapshot_text = ""
             self._set_reader_status("Screenshot text attached to your message.")
         self._turn_start_pending = True
+        self._last_submitted_text = text
         self.composer.clear()
         self.chat_page_add_bubble("user", text)
         self._run_task("start_turn", lambda: self.runtime.start_turn(text))
