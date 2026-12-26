@@ -58,10 +58,18 @@ from larpy.storage.sqlite import SQLiteConversationStore
 from larpy.ui.desktop.controller import DesktopRuntime, RuntimeInfo
 
 PALETTE = {
-    "bg": "#09090d", "surface": "#111119", "surface_2": "#171622",
-    "surface_3": "#211c2b", "line": "#30283e", "text": "#f4f0ff",
-    "muted": "#a29bb4", "soft": "#d2cbe0", "accent": "#a78bfa",
-    "accent_ink": "#140e20", "orange": "#d6a0e8", "danger": "#ef8298",
+    "bg": "#09090d",
+    "surface": "#111119",
+    "surface_2": "#171622",
+    "surface_3": "#211c2b",
+    "line": "#30283e",
+    "text": "#f4f0ff",
+    "muted": "#a29bb4",
+    "soft": "#d2cbe0",
+    "accent": "#a78bfa",
+    "accent_ink": "#140e20",
+    "orange": "#d6a0e8",
+    "danger": "#ef8298",
 }
 
 APP_STYLE = """
@@ -232,8 +240,7 @@ def _record_exception(context: str, exc: BaseException) -> str:
         print(formatted, file=sys.stderr)
         print(f"Could not write the error log: {log_error}", file=sys.stderr)
         return (
-            f"{summary}\n\n"
-            "The full traceback could not be saved; run L.A.R.P.Y. from a terminal."
+            f"{summary}\n\nThe full traceback could not be saved; run L.A.R.P.Y. from a terminal."
         )
 
 
@@ -246,7 +253,8 @@ def _write_user_api_key(api_key: str) -> Path:
     lines: list[str] = []
     if path.exists():
         lines = [
-            line for line in path.read_text(encoding="utf-8").splitlines()
+            line
+            for line in path.read_text(encoding="utf-8").splitlines()
             if not line.lstrip().startswith("LARPY_API_KEY=")
         ]
     lines.append(f"LARPY_API_KEY={key}")
@@ -314,11 +322,7 @@ def _capture_windows_region_path(convert_to_wsl: bool = False) -> str | None:
         else:
             windows_marker_icon = str(marker_icon_path)
 
-    marker_icon_literal = (
-        "'" + windows_marker_icon.replace("'", "''") + "'"
-        if windows_marker_icon
-        else "$null"
-    )
+    marker_icon_literal = "'" + windows_marker_icon.replace("'", "''") + "'" if windows_marker_icon else "$null"
     script = r"""
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
@@ -539,14 +543,10 @@ if ($captureResult -eq 'TIMED_OUT') {
         ) from exc
 
     if result.returncode == 124:
-        raise RuntimeError(
-            "Windows screen clipping timed out. L.A.R.P.Y. has been restored."
-        )
+        raise RuntimeError("Windows screen clipping timed out. L.A.R.P.Y. has been restored.")
     if result.returncode != 0:
         detail = result.stderr.strip() or result.stdout.strip()
-        raise RuntimeError(
-            f"Windows Snipping Tool failed (exit {result.returncode}). {detail}"
-        )
+        raise RuntimeError(f"Windows Snipping Tool failed (exit {result.returncode}). {detail}")
 
     windows_path = next(
         (line.strip() for line in reversed(result.stdout.splitlines()) if line.strip()),
@@ -555,9 +555,7 @@ if ($captureResult -eq 'TIMED_OUT') {
     if windows_path == "CANCELLED":
         return None
     if not windows_path:
-        raise RuntimeError(
-            "Snipping Tool closed without returning an image. Try Snapshot again."
-        )
+        raise RuntimeError("Snipping Tool closed without returning an image. Try Snapshot again.")
 
     if not convert_to_wsl:
         if not Path(windows_path).is_file():
@@ -583,6 +581,7 @@ if ($captureResult -eq 'TIMED_OUT') {
             "Windows returned a screenshot path, but WSL cannot access the saved image."
         )
     return image_path
+
 
 def _build_runtime(settings: Settings) -> DesktopRuntime:
     info = RuntimeInfo(
@@ -653,9 +652,14 @@ def _install_ocr_cpu() -> dict[str, str]:
         commands = [
             [sys.executable, "-m", "pip", "install", "--upgrade", "pip"],
             [
-                sys.executable, "-m", "pip", "install",
-                "--index-url", "https://download.pytorch.org/whl/cpu",
-                "torch", "torchvision",
+                sys.executable,
+                "-m",
+                "pip",
+                "install",
+                "--index-url",
+                "https://download.pytorch.org/whl/cpu",
+                "torch",
+                "torchvision",
             ],
             [sys.executable, "-m", "pip", "install", "-e", ".[ocr]"],
             [
@@ -686,9 +690,7 @@ def _install_ocr_cpu() -> dict[str, str]:
             logs.extend(output.splitlines()[-30:])
         if result.returncode != 0:
             tail = "\n".join(logs[-35:]) or "(installer produced no output)"
-            raise RuntimeError(
-                f"CPU OCR installation failed (exit {result.returncode}).\n\n{tail}"
-            )
+            raise RuntimeError(f"CPU OCR installation failed (exit {result.returncode}).\n\n{tail}")
 
     return {"python": sys.executable, "output": "\n".join(logs[-12:])}
 
@@ -811,12 +813,9 @@ class ComposerEdit(QPlainTextEdit):
 
     def keyPressEvent(self, event: Any) -> None:  # noqa: N802 - Qt override
         enter_key = event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
-        plain_enter = (
-            enter_key
-            and event.modifiers() in (
-                Qt.KeyboardModifier.NoModifier,
-                Qt.KeyboardModifier.KeypadModifier,
-            )
+        plain_enter = enter_key and event.modifiers() in (
+            Qt.KeyboardModifier.NoModifier,
+            Qt.KeyboardModifier.KeypadModifier,
         )
         if plain_enter:
             event.accept()
@@ -1017,8 +1016,7 @@ class CompanionWindow(QMainWindow):
         study_actions = (
             (
                 "Explain step by step",
-                "Explain this topic or problem step by step, starting "
-                "with the intuition: ",
+                "Explain this topic or problem step by step, starting with the intuition: ",
             ),
             (
                 "Build a study plan",
@@ -1039,8 +1037,7 @@ class CompanionWindow(QMainWindow):
             ),
             (
                 "Break a task into steps",
-                "Break this goal into concrete steps. Help me work through "
-                "them one at a time: ",
+                "Break this goal into concrete steps. Help me work through them one at a time: ",
             ),
         )
         for label, prompt in study_actions:
@@ -1132,14 +1129,16 @@ class CompanionWindow(QMainWindow):
 
         mode_grid = QGridLayout()
         mode_grid.setSpacing(6)
-        for index, (label, mode) in enumerate((
-            ("Explain", "explain"),
-            ("Math tutor", "math_tutor"),
-            ("Solve", "solve"),
-            ("Study notes", "notes"),
-            ("Quiz", "quiz"),
-            ("Ask", "ask"),
-        )):
+        for index, (label, mode) in enumerate(
+            (
+                ("Explain", "explain"),
+                ("Math tutor", "math_tutor"),
+                ("Solve", "solve"),
+                ("Study notes", "notes"),
+                ("Quiz", "quiz"),
+                ("Ask", "ask"),
+            )
+        ):
             button = QPushButton(label)
             button.setObjectName("primary" if mode in ("explain", "math_tutor") else "tile")
             button.clicked.connect(
@@ -1335,9 +1334,7 @@ class CompanionWindow(QMainWindow):
                 )
             if name in ("windows_snip_import", "capture"):
                 self._set_page("chat")
-                ocr_available = bool(
-                    self._state.get("reader", {}).get("ocr", {}).get("available")
-                )
+                ocr_available = bool(self._state.get("reader", {}).get("ocr", {}).get("available"))
                 if ocr_available:
                     self._set_reader_status(
                         "Screenshot attached. Press Read text when you want local OCR."
@@ -1349,8 +1346,7 @@ class CompanionWindow(QMainWindow):
                     )
                     self.chat_page_add_bubble(
                         "assistant",
-                        "Screenshot attached. Local OCR is not installed yet; "
-                        "the image itself is not uploaded to the text model."
+                        "Screenshot attached. Local OCR is not installed yet; the image itself is not uploaded to the text model.",
                     )
                     self._set_status("SNAPSHOT READY")
             if name == "import":
@@ -1369,7 +1365,7 @@ class CompanionWindow(QMainWindow):
                     self._pending_snapshot_text = extracted_text
                     self.chat_page_add_bubble(
                         "assistant",
-                        "Screenshot captured. I’ve read the text locally — ask me about it."
+                        "Screenshot captured. I’ve read the text locally — ask me about it.",
                     )
                     self._set_reader_status(
                         "Screenshot text is ready and will be included with your next message."
@@ -1395,11 +1391,7 @@ class CompanionWindow(QMainWindow):
                     f"in {result.get('latency_ms', '?')} ms."
                 )
             else:
-                message = (
-                    result.get("message")
-                    or result.get("detail")
-                    or "Provider connection failed."
-                )
+                message = result.get("message") or result.get("detail") or "Provider connection failed."
             self.connection_feedback.setText(str(message))
             self.connection_feedback.setStyleSheet(
                 f"color:{PALETTE['accent'] if success else PALETTE['danger']};"
@@ -1445,9 +1437,7 @@ class CompanionWindow(QMainWindow):
             self._configure_ocr_action_buttons()
             self._set_status("OCR INSTALL FAILED")
             self.reader_feedback.setText(message)
-            self.chat_page_add_bubble(
-                "assistant", f"CPU OCR could not be installed: {message}"
-            )
+            self.chat_page_add_bubble("assistant", f"CPU OCR could not be installed: {message}")
         elif name == "ocr":
             self._ocr_in_progress = False
             was_cancelled = self._ocr_cancel_requested
@@ -1524,9 +1514,7 @@ class CompanionWindow(QMainWindow):
             self._stream_text += str(event.get("text", ""))
             self._stream_pending_text += str(event.get("text", ""))
             if self._stream_browser is not None:
-                self._stream_browser.setPlainText(
-                    self._stream_display_text or "Thinking…"
-                )
+                self._stream_browser.setPlainText(self._stream_display_text or "Thinking…")
             if not self._stream_timer.isActive():
                 self._stream_timer.start()
             self._set_status("WRITING")
@@ -1559,15 +1547,12 @@ class CompanionWindow(QMainWindow):
                 self._stream_browser.setMarkdown(self._stream_text)
                 self.chat_page_add_bubble(
                     "assistant",
-                    f"**Request interrupted**\n\n{message}\n\n"
-                    "The partial reply was not saved.",
+                    f"**Request interrupted**\n\n{message}\n\nThe partial reply was not saved.",
                 )
             elif self._stream_browser is not None:
                 self._stream_browser.setMarkdown(f"**Request failed**\n\n{message}")
             else:
-                self.chat_page_add_bubble(
-                    "assistant", f"**Request failed**\n\n{message}"
-                )
+                self.chat_page_add_bubble("assistant", f"**Request failed**\n\n{message}")
             self._stream_browser = None
             if not self.composer.toPlainText().strip() and self._last_submitted_text:
                 self.composer.setPlainText(self._last_submitted_text)
@@ -1660,8 +1645,7 @@ class CompanionWindow(QMainWindow):
         browser.setOpenExternalLinks(False)
         browser.setFrameShape(QFrame.Shape.NoFrame)
         browser.setStyleSheet(
-            "QTextBrowser { background: transparent; color: #e9e5f1; "
-            "border: 0; }"
+            "QTextBrowser { background: transparent; color: #e9e5f1; border: 0; }"
         )
         browser.viewport().setStyleSheet("background: transparent;")
         browser.setMinimumWidth(0)
@@ -1680,15 +1664,11 @@ class CompanionWindow(QMainWindow):
             row.addStretch(1)
         browser.document().setDocumentMargin(1)
         browser.document().adjustSize()
-        browser.setFixedHeight(
-            min(420, max(30, int(browser.document().size().height()) + 14))
-        )
+        browser.setFixedHeight(min(420, max(30, int(browser.document().size().height()) + 14)))
         self.chat_messages_layout.insertWidget(max(0, self.chat_messages_layout.count() - 1), frame)
         return browser
 
-    def chat_page_add_snapshot_attachment(
-        self, data_url: str, extraction_id: int | None
-    ) -> None:
+    def chat_page_add_snapshot_attachment(self, data_url: str, extraction_id: int | None) -> None:
         """Show the local crop and an explicit, optional OCR action in Chat."""
         if self._empty_state is not None:
             while self.chat_messages_layout.count():
@@ -1723,7 +1703,8 @@ class CompanionWindow(QMainWindow):
         preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         preview.setPixmap(
             pixmap.scaled(
-                268, 176,
+                268,
+                176,
                 Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation,
             )
@@ -1758,16 +1739,15 @@ class CompanionWindow(QMainWindow):
         self._empty_state = None
 
         visible_messages = [
-            message for message in messages
+            message
+            for message in messages
             if str(message.get("role", "")) in ("user", "assistant")
             and str(message.get("content", ""))
         ]
         if not visible_messages:
             self.chat_messages_layout.addStretch(1)
             self._empty_state = self._build_empty_state()
-            self.chat_messages_layout.addWidget(
-                self._empty_state, 0, Qt.AlignmentFlag.AlignCenter
-            )
+            self.chat_messages_layout.addWidget(self._empty_state, 0, Qt.AlignmentFlag.AlignCenter)
             self.chat_messages_layout.addStretch(1)
             active = self._state.get("active_conversation") or {}
             active_id = active.get("id")
@@ -1810,6 +1790,7 @@ class CompanionWindow(QMainWindow):
         def scroll() -> None:
             bar = self.chat_scroll.verticalScrollBar()
             bar.setValue(bar.maximum())
+
         QTimer.singleShot(20, scroll)
 
     def _resize_composer(self) -> None:
@@ -2039,22 +2020,16 @@ class CompanionWindow(QMainWindow):
         button.setText(label)
         button.setEnabled(enabled)
         if callback is not None and enabled:
-            button.clicked.connect(
-                lambda _checked=False, action=callback: action()
-            )
+            button.clicked.connect(lambda _checked=False, action=callback: action())
 
     def _configure_snapshot_read_button(self) -> None:
         button = self._snapshot_read_button
         if button is None:
             return
         if self._snapshot_text_ready:
-            self._set_button_action(
-                button, "Text ready ✓", None, enabled=False
-            )
+            self._set_button_action(button, "Text ready ✓", None, enabled=False)
         elif self._ocr_install_in_progress:
-            self._set_button_action(
-                button, "Installing CPU OCR…", None, enabled=False
-            )
+            self._set_button_action(button, "Installing CPU OCR…", None, enabled=False)
         elif self._ocr_is_available():
             extraction_id = self._snapshot_attachment_extraction_id
             callback = (
@@ -2079,9 +2054,7 @@ class CompanionWindow(QMainWindow):
 
     def _configure_ocr_action_buttons(self) -> None:
         if self._ocr_install_in_progress:
-            self._set_button_action(
-                self.ocr_button, "Installing CPU OCR…", None, enabled=False
-            )
+            self._set_button_action(self.ocr_button, "Installing CPU OCR…", None, enabled=False)
         elif self._ocr_is_available():
             self._set_button_action(
                 self.ocr_button,
@@ -2243,10 +2216,7 @@ class CompanionWindow(QMainWindow):
         self.status_label.setText(compact)
         if "error" in normalized or "attention" in normalized or "storage" in normalized:
             self.status_label.setStyleSheet("color:#e59aaa;font-size:10px;font-weight:800;")
-        elif any(
-            state in normalized
-            for state in ("think", "work", "send", "reading", "stopping ocr")
-        ):
+        elif any(state in normalized for state in ("think", "work", "send", "reading", "stopping ocr")):
             self.status_label.setStyleSheet("color:#c5b2e8;font-size:10px;font-weight:800;")
         else:
             self.status_label.setStyleSheet("color:#9289a3;font-size:10px;font-weight:750;")
