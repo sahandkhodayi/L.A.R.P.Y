@@ -23,9 +23,7 @@ def create_provider(settings: Settings) -> ChatProvider:
             api_key=settings.api_key,
             timeout=settings.request_timeout,
             vision_model=(
-                settings.vision_model
-                if settings.vision_provider == "openai_compatible"
-                else None
+                settings.vision_model if settings.vision_provider == "openai_compatible" else None
             ),
         )
     raise ConfigError(

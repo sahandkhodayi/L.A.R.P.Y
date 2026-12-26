@@ -399,9 +399,7 @@ def test_failed_api_request_restores_original_prompt_without_overwriting_new_inp
 
 def test_chat_snapshot_send_uses_image_turn_and_never_appends_extracted_text() -> None:
     send_source = inspect.getsource(qt_app.CompanionWindow._send_chat)
-    attachment_source = inspect.getsource(
-        qt_app.CompanionWindow.chat_page_add_snapshot_attachment
-    )
+    attachment_source = inspect.getsource(qt_app.CompanionWindow.chat_page_add_snapshot_attachment)
 
     assert "runtime.start_image_turn" in send_source
     assert "runtime.start_turn" in send_source

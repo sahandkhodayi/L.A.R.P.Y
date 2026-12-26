@@ -62,6 +62,7 @@ async def collect_turn(service: ConversationService, text: str) -> list[str]:
 def stored_pairs(store: SQLiteConversationStore, conversation_id: int) -> list[tuple[Role, str]]:
     return [(message.role, message.content) for message in store.get_messages(conversation_id)]
 
+
 def create_image_extraction(
     store: SQLiteConversationStore, tmp_path: Path
 ) -> tuple[int, bytes, MessageSource]:
@@ -816,9 +817,7 @@ async def test_image_message_is_multimodal_persisted_and_retry_is_idempotent(
 
     _ = [chunk async for chunk in service.stream_reply("What else can you see?")]
     follow_up_image = next(
-        message
-        for message in provider.requests[2].messages
-        if message.image_data_url is not None
+        message for message in provider.requests[2].messages if message.image_data_url is not None
     )
     assert follow_up_image.role is Role.USER
     assert follow_up_image.image_data_url == expected_data_url

@@ -1194,8 +1194,7 @@ class CompanionWindow(QMainWindow):
         privacy_copy = QLabel(
             "Screenshots stay on this device until you press Send. Then the original image "
             "and your message are sent together to the configured vision model. The default "
-            "text-only model route never receives image payloads.\n\n"
-            + vision_route
+            "text-only model route never receives image payloads.\n\n" + vision_route
         )
         privacy_copy.setWordWrap(True)
         privacy_copy.setObjectName("muted")
