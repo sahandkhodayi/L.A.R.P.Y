@@ -3,7 +3,7 @@
 L.A.R.P.Y. is a small desktop study companion. Chat is the main surface; Snapshot and study tools are built into the conversation flow:
 
 - **Chat:** a persistent, streaming assistant for learning, problem-solving, planning and questions, with local conversation history.
-- **Snapshot:** capture or import a textbook page, formula, screenshot or error; review locally extracted text/math; then ask the assistant about it.
+- **Snapshot:** capture a screen region or import an image; type a question; send the original image and question together to an explicitly configured vision model.
 - **Study tools:** quick actions for step-by-step explanations, study plans, notes, quizzes, flashcards and breaking goals into steps.
 
 The current desktop UI is built with **native PySide6 / Qt Widgets**. It is not a website, browser app, WebView, Electron app, Tauri app or terminal-only interface. The default window is a compact floating study assistant that opens directly into chat, not a dashboard. The original Iced/Rust implementation remains in the repository as a separate prototype, but it is not needed to run or package the current app.
@@ -32,7 +32,7 @@ python -m larpy
 
 On first launch, paste your TokenRouter API key. For a terminal-only environment, run `python -m larpy --tui`.
 
-On Windows and WSLg, the Chat Snapshot button hides the full Qt window and opens the **native Windows screen-clipping selector** through a PowerShell STA worker. A tiny L.A.R.P.Y. marker is shown in the bottom-right of the active monitor as a native Win32 window, not a WSLg/Wayland surface, so it cannot be recentered by the compositor. It does not activate or intercept clicks. Windows handles region selection; press **Esc** to cancel, and no custom full-screen overlay is drawn. When capture finishes or is cancelled, the marker closes and the full window returns at its saved size and position in the same restore call; there is no delayed position reset. Screenshot import then completes in the background. The window can be dragged from its title bar and resized with the bottom-right grip. The attachment offers **Read text** when OCR is installed, or **Install OCR (CPU)** when it is missing. That installer targets the exact Python interpreter running L.A.R.P.Y. and checks the actual Pix2Text/Transformers imports. Pix2Text inference runs in a separate, CPU-limited, killable process; use **Cancel read** to stop it. Only extracted text is included with your next chat message; the screenshot itself is not uploaded.
+On Windows and WSLg, the Chat Snapshot button hides the full Qt window and opens the **native Windows screen-clipping selector** through a PowerShell STA worker. A tiny L.A.R.P.Y. Core marker remains visible in the bottom-right of the active monitor as a native Win32 window. It does not activate or intercept clicks. Windows handles region selection; press **Esc** to cancel. No custom full-screen overlay is drawn. When capture finishes, is cancelled, or fails, the marker closes and the full window returns at its saved size and position. The screenshot is attached to the current chat. Type your question and press **Send**; L.A.R.P.Y. sends the original image and your text together in one multimodal request. The screenshot is never read or converted to text locally.
 
 ## API configuration
 
@@ -45,34 +45,28 @@ Default provider settings:
 | Model | `deepseek/deepseek-v4.1-flash-1214-free` |
 | Inference | Cloud API; no local LLM or GPU required |
 
-The model route is treated as **text-only**. L.A.R.P.Y. does not upload screenshots to it or claim image understanding. The Snapshot flow is explicit: capture/import → local chat attachment → optional **Read text** action → review extracted Markdown/LaTeX → send a question. Only extracted text is sent to the text API.
+The default model route is treated as **text-only** and never receives images. To use screenshots, configure a separate image-capable OpenAI-compatible model with `LARPY_VISION_PROVIDER` and `LARPY_VISION_MODEL`. Ordinary text-only messages continue using `LARPY_MODEL`. When you press Send with a screenshot attached, the original image bytes and your message are sent together to the configured vision model. No OCR or screenshot text extraction is performed. Without a configured vision model, the image stays on-device and L.A.R.P.Y. reports a clear error.
 
 Configure the app with:
 
 - `LARPY_API_KEY` — API key (or enter it in the first-run dialog / Settings).
 - `LARPY_PROVIDER` — currently `openai_compatible`.
 - `LARPY_BASE_URL` — defaults to TokenRouter's OpenAI-compatible endpoint.
-- `LARPY_MODEL` — defaults to `deepseek/deepseek-v4.1-flash-1214-free`.
+- `LARPY_MODEL` — defaults to `deepseek/deepseek-v4.1-flash-1214-free` for text-only chat.
+- `LARPY_VISION_PROVIDER` — set to `openai_compatible` to enable the separate image route.
+- `LARPY_VISION_MODEL` — image-capable model ID at the configured endpoint. Set with `LARPY_VISION_PROVIDER`.
 - `LARPY_DB_PATH` — optional SQLite path; default is `~/.larpy/larpy.db`.
 - `LARPY_REQUEST_TIMEOUT` — request timeout in seconds; default is `60`.
 
 A root `.env` is supported for development. The first-run dialog saves the key to the per-user `~/.larpy/.env` configuration file and does not display it again. Keep both files out of source control.
 
-## Snapshot and OCR
+## Screenshot and image input
 
-Snapshot supports local image import, preview, capture through the platform backend, an editable Markdown/LaTeX text area, local page saving and study actions: Explain, Math Tutor, Solve, Notes, Quiz and Ask.
+Screenshot capture is explicit and one-shot. L.A.R.P.Y. temporarily hides its main window while Windows Snipping Tool selects the region, leaving only the small non-activating L.A.R.P.Y. Core marker. The app restores its saved window geometry after success, cancellation, and failure. The captured image is previewed locally and remains attached to the current conversation until sent or discarded by starting another chat.
 
-The OCR engine is **Pix2Text**, CPU-only and optional. OCR is not run during capture: a screenshot appears in Chat immediately. When the OCR extra is missing, choose **Install OCR (CPU)** on the attachment to install CPU PyTorch first and Pix2Text second into the same environment that launched L.A.R.P.Y.; the install runs in a background worker. Then choose **Read text** to start local inference. On Linux/WSL, inference is isolated in a killable child process with a 210-second hard limit and a Cancel read control. **Do not install `.[ocr]` directly on Linux before installing CPU PyTorch.** Recent PyTorch Linux wheels on the default PyPI index can bundle CUDA 13 and NVIDIA libraries, which are unnecessary for this CPU OCR workflow.
+There is **no OCR, text extraction, or local screenshot reading** in this workflow. The original captured image is stored locally and sent only when the user presses Send with a message. The image and message are sent together to the configured vision model; previous image messages are retained as image context for later turns. Images remain associated with their conversation in local storage.
 
-From the activated project virtual environment, run:
-
-```bash
-bash scripts/install-ocr-cpu.sh
-```
-
-The script installs `torch` and `torchvision` from the official CPU-only PyTorch wheel index first, installs the OCR extra second, runs `pip check`, and verifies both the Pix2Text import and `transformers.utils.is_tf_available`. The OCR extra pins `transformers==4.57.6` and `huggingface-hub==0.36.2` because newer Transformers releases can break Pix2Text's imports. The script also verifies that `torch.version.cuda` is `None`. Pix2Text may still download its own recognition model weights the first time **Read text** is used; those are separate from CUDA runtimes.
-
-Without the OCR extra, Snapshot capture/preview and manual text entry still work; the attachment offers **Install OCR (CPU)** instead of pretending local reading is available. The base Windows portable artifact currently packages the chat/Qt runtime but does not bundle Pix2Text's ML stack yet.
+The ordinary chat model remains text-only by default. Configure a separate image-capable OpenAI-compatible model using `LARPY_VISION_PROVIDER=openai_compatible` and `LARPY_VISION_MODEL=<model-id>` to enable image understanding. The configured vision model shares `LARPY_BASE_URL` and `LARPY_API_KEY`. The project does not assume that a particular model ID supports images; verify the exact model with your provider. If no vision model is configured, or the provider rejects image input, the screenshot remains saved locally and the error is surfaced so the user can retry.
 
 ## Design direction
 
@@ -105,7 +99,7 @@ This creates `dist\\LARPY\\LARPY.exe` and `dist\\LARPY-windows-x64.zip`. GitHub 
 - `src/larpy/conversation/` — provider-neutral conversation orchestration and persistence.
 - `src/larpy/providers/` — OpenAI-compatible TokenRouter client and SSE streaming.
 - `src/larpy/storage/` — local SQLite conversations and Reader records.
-- `src/larpy/capture/` and `src/larpy/extraction/` — explicit capture/import and OCR formatting.
+- `src/larpy/capture/` and `src/larpy/reader.py` — explicit capture/import, local original-image persistence and chat attachments. Legacy extraction modules are not used by the screenshot-to-chat flow.
 - `crates/` — retained Rust/Iced prototype; not required for the current desktop app.
 
 ## Tests

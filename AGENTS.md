@@ -5,13 +5,13 @@ L.A.R.P.Y. is a **native desktop AI companion**, not a website or a chatbot temp
 ## Product direction
 
 - **Small desktop companion.** Default to a compact floating window, never a full-screen dashboard or multi-card workbench. Open directly into chat; keep an expanded workspace available only when useful.
-- **Chat plus useful study tools.** Chat is the main surface. Keep Snapshot one click away for screen capture or image import, local preview, OCR/math extraction and explicit sending of reviewed text. Put quick study actions (explain, plan, notes, quiz, flashcards, break a task into steps) in a compact Tools menu beside the composer. Prefer small, useful actions over new dashboards or sections.
+- **Chat plus useful study tools.** Chat is the main surface. Keep Snapshot one click away for screen capture or image import, local preview and explicit multimodal sending. Do not add OCR or screenshot text extraction. Put quick study actions (explain, plan, notes, quiz, flashcards, break a task into steps) in a compact Tools menu beside the composer.
 - **Native UI only.** Use PySide6 Qt Widgets, QPainter and native platform APIs. No WebView, PyQtWebEngine, PySide6-WebEngine, Electron, Tauri, browser frontend, remote UI or hosted web app for the desktop product.
 - **Visual identity.** Use a clean L.A.R.P.Y. wordmark and a black/charcoal palette with restrained violet accents. Do not add an orb, onion-like shape, animated mascot, robot head, emoji character, gradient blob, stock illustration or decorative hero graphic. Keep the UI compact, calm and tool-focused.
 - **Qt surface hygiene.** Explicitly style `QAbstractScrollArea.viewport()` and child transcript widgets; never leave an empty chat surface to the native white system palette. Use a dark, useful empty state with a few relevant study starters, not an empty white panel or a large decorative welcome card. Keep the composer as the visual anchor; expose Snapshot and Tools beside it, and keep Settings in the title bar.
 - **Voice is out of scope for now.** Do not add microphone capture, speech recognition or TTS until the user explicitly brings voice back.
 - **Cloud inference only.** No local LLM, GPU requirement or model download for chat. Use the existing OpenAI-compatible provider adapter and keep the provider settings configurable.
-- **Do not break the existing service layer.** Reuse `ConversationService`, `DesktopRuntime`, `ReaderService`, `SQLiteConversationStore`, capture/OCR modules and provider adapter. Do not rebuild a second networking or persistence stack in the UI.
+- **Do not break the existing service layer.** Reuse `ConversationService`, `DesktopRuntime`, `ReaderService`, `SQLiteConversationStore`, capture modules and provider adapter. Do not rebuild a second networking or persistence stack in the UI.
 - **No arbitrary local execution.** Never add model-generated shell execution or unapproved side effects.
 
 ## Default API route
@@ -23,13 +23,15 @@ L.A.R.P.Y. is a **native desktop AI companion**, not a website or a chatbot temp
 - Requests use `POST {base_url}/chat/completions` with SSE streaming. The default route is treated as **text-only**. Do not upload screenshots or claim vision support unless a separate vision-capable route has been explicitly configured and verified.
 - Historical project verification of the user's TokenRouter key exists, but do not claim a current live connection is healthy unless the explicit Settings connection test succeeded in the current environment.
 
-## Reader privacy and OCR
+## Screenshot privacy and vision
 
 - Capture is explicit and one-shot. Never capture continuously or in the background.
-- A capture/import must be previewed locally. Sending content to the provider is a separate, explicit action.
-- The default flow sends only reviewed extracted text/LaTeX. Images stay on-device.
-- Pix2Text is an optional CPU OCR extra. Install it only through `bash scripts/install-ocr-cpu.sh`, which installs CPU-only PyTorch from the official CPU wheel index before `.[ocr]` and verifies no CUDA build is present. Do not instruct users to install `.[ocr]` directly: PyPI's Linux PyTorch wheels may bundle CUDA/NVIDIA libraries. Pix2Text may download model weights at first use. The base portable Windows app currently does **not** bundle the Pix2Text ML stack; clearly show an unavailable state rather than pretending OCR ran.
-- WSLg can display the app but cannot capture arbitrary Windows-host application windows. Offer image import as the WSLg path. Native Windows capture uses the Windows capture adapter.
+- During Windows/WSL capture, hide the main Qt window and retain only the small, non-activating L.A.R.P.Y. Core marker. Restore the saved geometry synchronously after success, cancellation, and failure.
+- Preview the screenshot locally. Sending content to the provider is a separate, explicit action initiated by the user's Send button.
+- Do not add OCR, Pix2Text, text extraction, local screenshot reading, or screenshot-to-text conversion to the chat workflow.
+- Preserve the original image locally, then send it together with the user's message only when a separate vision-capable model is explicitly configured. The default text-only model must never receive image payloads.
+- If image support is missing or rejected, retain the attachment and present a clear retryable error. Never silently omit the image.
+- WSLg can display the app but cannot capture arbitrary Windows-host application windows. Use the existing Windows native capture helper for screenshot selection.
 
 ## Runtime and distribution
 
@@ -44,7 +46,7 @@ L.A.R.P.Y. is a **native desktop AI companion**, not a website or a chatbot temp
 - **Terminal fallback:** `python -m larpy --tui`.
 - **Windows distribution:** PyInstaller one-folder package built by `scripts/package-windows.ps1` or the Windows GitHub Actions workflow. The portable ZIP bundles Python and Qt, so end users do not install Python, Rust, Cargo or WebView.
 - Do not state that the current ZIP is a signed installer or has an automatic updater. Neither is implemented.
-- Adding OCR models to the base Windows package is separate build work; do not silently turn the normal application into a multi-gigabyte download.
+- Do not add screenshot-reading models or image-processing dependencies to the base Windows package. Vision inference uses the explicitly configured remote model route.
 
 ## Architecture
 
@@ -53,7 +55,7 @@ L.A.R.P.Y. is a **native desktop AI companion**, not a website or a chatbot temp
 - `src/larpy/conversation/`: orchestration, prompt building, local conversation state and streaming lifecycle.
 - `src/larpy/providers/`: OpenAI-compatible/TokenRouter HTTP adapter, SSE parsing, response/error redaction and connection diagnostics.
 - `src/larpy/storage/`: SQLite conversations, messages and Reader extractions.
-- `src/larpy/reader.py`, `src/larpy/capture/`, `src/larpy/extraction/`: explicit capture/import, local image storage, OCR and LaTeX/text formatting.
+- `src/larpy/reader.py` and `src/larpy/capture/`: explicit capture/import and local original-image storage. Legacy extraction modules are not part of screenshot-to-chat.
 - `src/larpy/ui/app.py`: legacy Textual terminal interface, available only with `--tui`.
 - `src/larpy/ui/desktop/`: legacy PyWebView shell/assets kept for regression/reference tests only. Do not extend or launch it as the product UI.
 - `crates/`: historical Rust/Iced prototype. Do not require Cargo for the current app.

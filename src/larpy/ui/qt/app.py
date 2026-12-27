@@ -2,7 +2,7 @@
 
 The UI is composed entirely of Qt widgets. It does not embed a browser, WebView,
 JavaScript frontend, or remote UI. The existing Python services remain the
-source of truth for provider calls, local storage, capture, and OCR.
+source of truth for provider calls, local storage, capture, and image attachments.
 """
 
 from __future__ import annotations
@@ -26,7 +26,6 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QFrame,
-    QGridLayout,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -1064,7 +1063,7 @@ class CompanionWindow(QMainWindow):
         controls.addWidget(self.snapshot_button)
         controls.addWidget(tools_button)
         controls.addStretch(1)
-        controls.addWidget(self.ocr_cancel_button)
+        self.ocr_cancel_button.hide()
         controls.addWidget(self.chat_stop_button)
         controls.addWidget(self.chat_send_button)
         composer_layout.addLayout(controls)
@@ -1072,15 +1071,17 @@ class CompanionWindow(QMainWindow):
         return page
 
     def _build_reader_page(self) -> QWidget:
+        """Build the image-only import surface; screenshot text is never extracted."""
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(3, 6, 3, 2)
         layout.setSpacing(9)
+
         heading = QHBoxLayout()
         back = QPushButton("‹  Chat")
         back.setObjectName("quiet")
         back.clicked.connect(lambda: self._set_page("chat"))
-        title = QLabel("Snapshot")
+        title = QLabel("Image")
         title.setStyleSheet("font-size:17px;font-weight:800;")
         self.reader_status = QLabel("LOCAL · PRIVATE")
         self.reader_status.setObjectName("status")
@@ -1091,71 +1092,43 @@ class CompanionWindow(QMainWindow):
         layout.addLayout(heading)
 
         image_actions = QHBoxLayout()
-        open_button = QPushButton("＋  Import")
+        open_button = QPushButton("＋  Import image")
         open_button.clicked.connect(self._import_image)
         self.capture_button = QPushButton("▣  Capture screen")
-        self.capture_button.setToolTip("Open the screen region selector")
+        self.capture_button.setToolTip("Open the native screen region selector")
         self.capture_button.clicked.connect(self._capture_screen)
         image_actions.addWidget(open_button)
         image_actions.addWidget(self.capture_button)
         layout.addLayout(image_actions)
 
-        self.image_preview = QLabel("Drop in a page, formula or screenshot")
+        self.image_preview = QLabel("Capture or import an image to attach it to Chat")
         self.image_preview.setObjectName("preview")
         self.image_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.image_preview.setMinimumHeight(108)
-        self.image_preview.setMaximumHeight(132)
-        self.image_preview.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        layout.addWidget(self.image_preview)
-
-        editor_header = QHBoxLayout()
-        editor_title = QLabel("EXTRACTED TEXT  /  MATH")
-        editor_title.setObjectName("section-title")
-        self.ocr_button = QPushButton("Run local OCR")
-        self.ocr_button.clicked.connect(self._ocr_action)
-        editor_header.addWidget(editor_title)
-        editor_header.addStretch(1)
-        editor_header.addWidget(self.ocr_button)
-        layout.addLayout(editor_header)
-
-        self.reader_editor = QPlainTextEdit()
-        self.reader_editor.setPlaceholderText(
-            "OCR text and LaTeX will appear here. Correct symbols before sending."
+        self.image_preview.setMinimumHeight(190)
+        self.image_preview.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Expanding,
         )
-        self.reader_editor.setMinimumHeight(124)
-        layout.addWidget(self.reader_editor, 1)
-        self.reader_question = QLineEdit()
-        self.reader_question.setPlaceholderText("Optional question for Ask mode…")
-        layout.addWidget(self.reader_question)
+        layout.addWidget(self.image_preview, 1)
 
-        mode_grid = QGridLayout()
-        mode_grid.setSpacing(6)
-        for index, (label, mode) in enumerate(
-            (
-                ("Explain", "explain"),
-                ("Math tutor", "math_tutor"),
-                ("Solve", "solve"),
-                ("Study notes", "notes"),
-                ("Quiz", "quiz"),
-                ("Ask", "ask"),
-            )
-        ):
-            button = QPushButton(label)
-            button.setObjectName("primary" if mode in ("explain", "math_tutor") else "tile")
-            button.clicked.connect(
-                lambda _checked=False, selected=mode: self._send_reader(selected)
-            )
-            mode_grid.addWidget(button, index // 3, index % 3)
-        layout.addLayout(mode_grid)
+        privacy_hint = QLabel(
+            "L.A.R.P.Y. does not read screenshots locally. Return to Chat, type your question, "
+            "and press Send to share the original image with your message."
+        )
+        privacy_hint.setWordWrap(True)
+        privacy_hint.setObjectName("small")
+        layout.addWidget(privacy_hint)
 
-        footer = QHBoxLayout()
-        self.reader_feedback = QLabel("Images stay local. Only reviewed extracted text is sent.")
-        self.reader_feedback.setObjectName("small")
-        save_button = QPushButton("Save page")
-        save_button.clicked.connect(self._save_reader)
-        footer.addWidget(self.reader_feedback, 1)
-        footer.addWidget(save_button)
-        layout.addLayout(footer)
+        # Keep hidden legacy widgets for safe shutdown of older in-flight Reader tasks;
+        # no OCR/editor control is exposed in the current UI.
+        self.reader_editor = QPlainTextEdit(page)
+        self.reader_editor.hide()
+        self.reader_question = QLineEdit(page)
+        self.reader_question.hide()
+        self.ocr_button = QPushButton(page)
+        self.ocr_button.hide()
+        self.reader_feedback = QLabel(page)
+        self.reader_feedback.hide()
         return page
 
     def _build_settings_page(self) -> QWidget:
@@ -1213,10 +1186,15 @@ class CompanionWindow(QMainWindow):
         privacy_layout.setContentsMargins(15, 14, 15, 14)
         privacy_title = QLabel("LOCAL BY DEFAULT")
         privacy_title.setObjectName("eyebrow")
+        vision_route = (
+            f"Configured vision model: {self.settings.vision_model}"
+            if self.settings.vision_model
+            else "Vision model not configured. See LARPY_VISION_MODEL in .env.example."
+        )
         privacy_copy = QLabel(
-            "Chats and Reader pages are stored on this device. Captured images are not "
-            "uploaded by the default text-only model route. Only the text you explicitly "
-            "send leaves your device."
+            "Screenshots stay on this device until you press Send. Then the original image "
+            "and your message are sent together to the configured vision model. The default "
+            "text-only model route never receives image payloads.\n\n" + vision_route
         )
         privacy_copy.setWordWrap(True)
         privacy_copy.setObjectName("muted")
@@ -1225,8 +1203,8 @@ class CompanionWindow(QMainWindow):
         layout.addWidget(privacy_card)
 
         limits = QLabel(
-            "Voice is disabled. Local OCR uses the optional Pix2Text CPU extra. "
-            "From WSLg, Snapshot opens Windows Snipping Tool and returns the crop to Chat."
+            "From WSLg, Snapshot opens Windows Snipping Tool and returns the original image "
+            "to Chat. Screenshot text is not extracted locally."
         )
         limits.setObjectName("small")
         limits.setWordWrap(True)
@@ -1240,7 +1218,7 @@ class CompanionWindow(QMainWindow):
         if name == "chat":
             self.composer.setFocus()
         elif name == "reader":
-            self.reader_editor.setFocus()
+            self.capture_button.setFocus()
 
     def _run_task(self, name: str, function: Callable[[], Any]) -> None:
         worker = FunctionWorker(name, function)
@@ -1320,7 +1298,7 @@ class CompanionWindow(QMainWindow):
                 return
             extraction = result.get("extraction") or result
             self._set_reader_content(extraction)
-            if name in ("windows_snip_import", "capture") and self._current_image_data:
+            if name in ("import", "windows_snip_import", "capture") and self._current_image_data:
                 active = self._state.get("active_conversation") or {}
                 active_id = active.get("id")
                 self._snapshot_attachment_conversation_id = (
@@ -1333,27 +1311,15 @@ class CompanionWindow(QMainWindow):
                     self._current_image_data,
                     self._current_extraction_id,
                 )
-            if name in ("windows_snip_import", "capture"):
+            if name in ("import", "windows_snip_import", "capture"):
                 self._set_page("chat")
-                ocr_available = bool(self._state.get("reader", {}).get("ocr", {}).get("available"))
-                if ocr_available:
-                    self._set_reader_status(
-                        "Screenshot attached. Press Read text when you want local OCR."
-                    )
-                    self._set_status("SNAPSHOT READY")
-                else:
-                    self._set_reader_status(
-                        "Screenshot is attached locally. Install CPU OCR to read its contents."
-                    )
-                    screenshot_notice = "Screenshot attached. Local OCR is not installed yet; " + (
-                        "the image itself is not uploaded to the text model."
-                    )
-                    self.chat_page_add_bubble("assistant", screenshot_notice)
-                    self._set_status("SNAPSHOT READY")
-            if name == "import":
-                self._set_reader_status("Image loaded · run local OCR")
-            elif name in ("capture", "windows_snip_import"):
-                self._set_reader_status("Snapshot ready · run local OCR or edit the extracted text")
+                self._set_reader_status(
+                    "Image attached. Type your question and press Send to share the image "
+                    "and message together."
+                )
+                self._set_status("SNAPSHOT READY")
+            if name in ("capture", "windows_snip_import", "import"):
+                self._set_reader_status("Image ready · add a message to ask about it")
             elif name == "ocr":
                 self._ocr_in_progress = False
                 self._ocr_cancel_requested = False
@@ -1522,6 +1488,12 @@ class CompanionWindow(QMainWindow):
                 self._stream_timer.start()
             self._set_status("WRITING")
         elif event_type == "turn_complete":
+            # The attachment is now persisted with the completed user message;
+            # clear only the pending composer reference before re-rendering history.
+            self._snapshot_attachment_data_url = None
+            self._snapshot_attachment_conversation_id = None
+            self._snapshot_attachment_extraction_id = None
+            self._snapshot_read_button = None
             self._stream_timer.stop()
             self._stream_display_text = self._stream_text
             if self._stream_browser is not None:
@@ -1674,7 +1646,7 @@ class CompanionWindow(QMainWindow):
         return browser
 
     def chat_page_add_snapshot_attachment(self, data_url: str, extraction_id: int | None) -> None:
-        """Show the local crop and an explicit, optional OCR action in Chat."""
+        """Show the captured image as an attachment in the chat timeline."""
         if self._empty_state is not None:
             while self.chat_messages_layout.count():
                 item = self.chat_messages_layout.takeAt(0)
@@ -1716,16 +1688,14 @@ class CompanionWindow(QMainWindow):
                 Qt.TransformationMode.SmoothTransformation,
             )
         )
-        preview.setToolTip("Stored locally. The screenshot itself is not uploaded to chat.")
+        preview.setToolTip(
+            "The original screenshot stays local until you send your message. "
+            "It is then sent directly to the configured vision model."
+        )
         attachment_layout.addWidget(caption)
         attachment_layout.addWidget(preview)
-
-        read_button = QPushButton()
-        read_button.setObjectName("quick-prompt")
-        self._snapshot_read_button = read_button
-        self._snapshot_attachment_extraction_id = extraction_id
-        self._configure_snapshot_read_button()
-        attachment_layout.addWidget(read_button)
+        # OCR is deliberately not part of the screenshot-to-chat workflow.
+        self._snapshot_read_button = None
 
         row = QHBoxLayout()
         row.addStretch(1)
@@ -1776,6 +1746,9 @@ class CompanionWindow(QMainWindow):
         # in chronological order and live stream bubbles can be inserted above it.
         self.chat_messages_layout.addStretch(1)
         for message in visible_messages:
+            image_data_url = message.get("image_data_url")
+            if isinstance(image_data_url, str):
+                self.chat_page_add_snapshot_attachment(image_data_url, None)
             self.chat_page_add_bubble(
                 str(message.get("role", "assistant")),
                 str(message.get("content", "")),
@@ -1834,18 +1807,41 @@ class CompanionWindow(QMainWindow):
         text = self.composer.toPlainText().strip()
         if not text or self._streaming or self._turn_start_pending:
             return
-        if self._pending_snapshot_text:
-            text = (
-                f"{text}\n\n[Text extracted from the attached screenshot]\n"
-                f"{self._pending_snapshot_text}"
+        attachment_id = self._snapshot_attachment_extraction_id
+        if self._snapshot_attachment_data_url and not isinstance(attachment_id, int):
+            self._set_status("SCREENSHOT NOT READY")
+            self.chat_page_add_bubble(
+                "assistant",
+                "The screenshot is still being prepared. Please wait for the attachment preview "
+                "to finish, then send your message again.",
             )
-            self._pending_snapshot_text = ""
-            self._set_reader_status("Screenshot text attached to your message.")
+            return
+        active = self._state.get("active_conversation") or {}
+        active_id = active.get("id")
+        if (
+            attachment_id is not None
+            and self._snapshot_attachment_conversation_id != active_id
+        ):
+            self._set_status("WRONG CONVERSATION")
+            self.chat_page_add_bubble(
+                "assistant",
+                "This screenshot belongs to a different conversation. Capture it again in "
+                "the current chat so it cannot be attached to the wrong conversation.",
+            )
+            return
         self._turn_start_pending = True
         self._last_submitted_text = text
         self.composer.clear()
         self.chat_page_add_bubble("user", text)
-        self._run_task("start_turn", lambda: self.runtime.start_turn(text))
+        if isinstance(attachment_id, int):
+            self._run_task(
+                "start_turn",
+                lambda selected=attachment_id, prompt=text: self.runtime.start_image_turn(
+                    prompt, selected
+                ),
+            )
+        else:
+            self._run_task("start_turn", lambda prompt=text: self.runtime.start_turn(prompt))
         self._set_status("SENDING")
         # A mouse click gives the Send button focus; put keyboard focus back
         # into the editor immediately so the next typed message is not lost.
@@ -1989,8 +1985,6 @@ class CompanionWindow(QMainWindow):
     def _set_reader_content(self, extraction: dict[str, Any]) -> None:
         identifier = extraction.get("id")
         self._current_extraction_id = identifier if isinstance(identifier, int) else None
-        self.reader_editor.setPlainText(str(extraction.get("markdown", "")))
-        self._configure_ocr_action_buttons()
         data_url = extraction.get("image_data_url")
         self._current_image_data = data_url if isinstance(data_url, str) else None
         self.image_preview.setPixmap(QPixmap())

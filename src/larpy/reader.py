@@ -1,8 +1,8 @@
-"""Reader workflow service: capture/import -> preview -> local OCR -> saved pages.
+"""Image capture/import, local preview, and persistence for chat attachments.
 
-This module keeps Reader state transitions out of the desktop controller. It
-reuses the existing capture, extraction, preview, and SQLite modules and never
-uploads images or extracted text by itself.
+This module keeps capture state transitions out of the desktop controller. The
+screenshot-to-chat path preserves the original image and does not invoke OCR or
+convert screenshot pixels into text.
 """
 
 from __future__ import annotations
@@ -207,6 +207,31 @@ class ReaderService:
                 if updated is not None:
                     record = updated
         return self._serialize(record)
+
+    def prepare_image_for_chat(self, extraction_id: Any) -> ExtractionRecord:
+        """Persist the original capture so a chat message can safely reference it."""
+        record = self._require_record(extraction_id)
+        if not record.image_path:
+            try:
+                saved_path = self._captures.persist(record.capture_id)
+            except CaptureError as exc:
+                raise CaptureError(
+                    "The captured image is no longer available. Capture it again before sending."
+                ) from exc
+            updated = self._store.set_extraction_image(
+                record.id,
+                image_path=str(saved_path),
+                image_sha256=record.image_sha256,
+            )
+            if updated is None:
+                raise ExtractionNotFoundError(f"Saved image #{record.id} was not found.")
+            record = updated
+        image_path = Path(record.image_path)
+        if not image_path.is_file():
+            raise CaptureError(
+                "The saved screenshot file is missing. Capture it again before sending."
+            )
+        return record
 
     def get_extraction(self, extraction_id: Any) -> dict[str, Any]:
         return self._serialize(self._require_record(extraction_id))

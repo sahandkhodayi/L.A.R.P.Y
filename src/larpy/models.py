@@ -21,10 +21,26 @@ class ChatMessage:
 
     role: Role
     content: str
+    image_data_url: str | None = None
 
-    def to_wire(self) -> dict[str, str]:
-        """Return the OpenAI-compatible wire representation."""
-        return {"role": self.role.value, "content": self.content}
+    def to_wire(self) -> dict[str, object]:
+        """Return the OpenAI-compatible wire representation.
+
+        Text-only messages keep the compact string form. Messages with an image
+        use the OpenAI-compatible multimodal content array.
+        """
+        if self.image_data_url is None:
+            return {"role": self.role.value, "content": self.content}
+        return {
+            "role": self.role.value,
+            "content": [
+                {"type": "text", "text": self.content},
+                {
+                    "type": "image_url",
+                    "image_url": {"url": self.image_data_url},
+                },
+            ],
+        }
 
 
 @dataclass(frozen=True, slots=True)

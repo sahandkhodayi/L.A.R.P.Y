@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 
 from larpy import __version__
 from larpy.conversation.service import ConversationService
-from larpy.errors import DesktopError, InvalidInputError, LarpyError
+from larpy.errors import DesktopError, InvalidInputError, LarpyError, ProviderResponseError
 from larpy.extraction.preview import normalize_reader_mode
 from larpy.models import MessageSource
 from larpy.reader import ReaderService
@@ -309,9 +309,24 @@ class DesktopRuntime:
             **self._conversation_meta(),
         }
         if include_messages:
-            payload["messages"] = [
-                MessageView.from_stored(record).to_dict() for record in service.message_records
-            ]
+            message_views: list[dict[str, Any]] = []
+            for record in service.message_records:
+                message_view = MessageView.from_stored(record).to_dict()
+                if (
+                    record.source is not None
+                    and record.source.kind == "image"
+                    and record.source.extraction_id is not None
+                    and self._reader is not None
+                ):
+                    try:
+                        extraction = self._reader.get_extraction(record.source.extraction_id)
+                    except LarpyError:
+                        extraction = {}
+                    image_data_url = extraction.get("image_data_url")
+                    if isinstance(image_data_url, str):
+                        message_view["image_data_url"] = image_data_url
+                message_views.append(message_view)
+            payload["messages"] = message_views
         return payload
 
     def _is_streaming_locked(self) -> bool:
@@ -423,6 +438,34 @@ class DesktopRuntime:
         if not stripped:
             raise InvalidInputError("Message cannot be empty.")
         return self._call(self._start_turn(stripped, source=None))
+
+    def start_image_turn(self, text: Any, extraction_id: Any) -> dict[str, Any]:
+        """Send a user prompt with the original captured image as one multimodal turn."""
+        if not isinstance(text, str) or not text.strip():
+            raise InvalidInputError("Message cannot be empty.")
+        if isinstance(extraction_id, bool) or not isinstance(extraction_id, int):
+            raise InvalidInputError("Screenshot attachment is not valid.")
+        return self._call(self._start_image_turn(text.strip(), extraction_id), timeout=120.0)
+
+    async def _start_image_turn(self, text: str, extraction_id: int) -> dict[str, Any]:
+        reader = self._require_reader()
+        # Persist the original file before any network request so retries and
+        # conversation history never depend on a temporary capture path.
+        record = reader.prepare_image_for_chat(extraction_id)
+        service = self._require_service()
+        if not service.capabilities.supports_vision:
+            raise ProviderResponseError(
+                "No image-capable model is configured. Add "
+                "LARPY_VISION_PROVIDER=openai_compatible and LARPY_VISION_MODEL=<vision-model> "
+                "to your L.A.R.P.Y. environment, restart the app, and retry. "
+                "The screenshot has been saved locally."
+            )
+        source = MessageSource(
+            kind="image",
+            label=record.source_label,
+            extraction_id=record.id,
+        )
+        return await self._start_turn(text, source=source)
 
     async def _start_turn(
         self, text: str, *, source: MessageSource | None = None

@@ -13,9 +13,9 @@ Voice is out of scope until the user explicitly asks for it again.
 ## Core workflows
 
 1. **Study chat:** streaming assistant responses, cancellation, local history and a new-chat action. Chat is the default landing screen.
-2. **Snapshot:** explicit screen capture or image import → local chat attachment. OCR is opt-in via a **Read text** attachment action; it must never start automatically on capture. On Linux/WSL, run Pix2Text in a killable, CPU-limited child process and expose **Cancel read**. Extracted Markdown/LaTeX remains editable before being included with a chat message.
+2. **Snapshot:** explicit screen capture or image import → local chat attachment. The user types a question and presses Send; the original image and the message are sent together as one multimodal turn. Do not run OCR or extract screenshot text.
 3. **Study tools:** quick composer actions for step-by-step explanations, study plans, notes, quizzes, flashcards and breaking goals into steps. These actions must not pretend to have capabilities the provider/runtime does not implement.
-4. **Local-first data:** SQLite conversations, messages and Reader extractions stay on-device. Screenshots are never uploaded by the default route.
+4. **Local-first data:** SQLite conversations and messages plus original screenshot attachments stay on-device. An image leaves the device only when the user explicitly presses Send and a vision model is configured.
 
 ## Current API configuration
 
@@ -25,7 +25,7 @@ Default provider is TokenRouter through the OpenAI-compatible adapter:
 - Chat endpoint: `POST {base_url}/chat/completions`
 - Models endpoint: `GET {base_url}/models`
 - API key: `LARPY_API_KEY`; the native Qt first-run setup and Settings store it in `~/.larpy/.env`. Environment variables override the file. Never log or show the key.
-- The configured model route is text-only. Image understanding is OCR-to-text; do not assume direct image input or claim vision capability.
+- The default configured model route is text-only. An optional separate model ID, set with `LARPY_VISION_PROVIDER` and `LARPY_VISION_MODEL`, enables direct image input through the same OpenAI-compatible endpoint and API key. Verify support with the provider; never assume a model is vision-capable.
 
 Historical project tests with the user's key previously confirmed the canonical TokenRouter endpoint and streaming behavior. Treat this as historical evidence only. A current connection is established only after an explicit real connection test through Settings.
 
@@ -36,13 +36,13 @@ Historical project tests with the user's key previously confirmed the canonical 
 - `src/larpy/conversation/service.py`: conversation lifecycle, streaming orchestration, persistence rules.
 - `src/larpy/providers/openai_compatible.py`: TokenRouter/OpenAI-compatible HTTP and SSE streaming, diagnostics and error redaction.
 - `src/larpy/storage/sqlite.py`: local SQLite persistence for conversations/messages/Reader pages.
-- `src/larpy/reader.py`, `src/larpy/capture/`, `src/larpy/extraction/`: capture/import, local image storage, Pix2Text boundary, OCR formatting and LaTeX metadata.
+- `src/larpy/reader.py` and `src/larpy/capture/`: capture/import and local original-image storage. Do not add screenshot OCR or text extraction to the chat flow.
 - `src/larpy/ui/app.py`: legacy Textual terminal UI, launched only with `--tui`.
 - `src/larpy/ui/desktop/`: legacy PyWebView shell and web assets, retained for reference/regression tests only.
 - `crates/`: historical Rust/Iced prototype, not used by current desktop app.
 - `api/`, `index.html`, `render.yaml`: old website/API experiments, not part of the current desktop architecture.
 
-Keep network requests and blocking Reader/OCR work off the Qt GUI thread. Use the existing `DesktopRuntime` and Qt worker threads. Keep SQLite operations on the runtime's owning loop/thread.
+Keep network requests and blocking capture/import work off the Qt GUI thread. Use the existing `DesktopRuntime` and Qt worker threads. Keep SQLite operations on the runtime's owning loop/thread.
 
 ## Runtime and packaging
 
@@ -57,17 +57,17 @@ Keep network requests and blocking Reader/OCR work off the Qt GUI thread. Use th
 - CLI fallback: `python -m larpy --tui`.
 - Windows distribution: PyInstaller one-folder build via `scripts/package-windows.ps1` or the Windows GitHub Actions job. It bundles Python/Qt so end users need no Python, Rust, Cargo or WebView.
 - Current output is portable ZIP/folder, not a signed MSI or self-updating installer.
-- Base Windows artifact currently omits Pix2Text's ML stack. For local development, run `bash scripts/install-ocr-cpu.sh` inside the activated venv. The script installs PyTorch from `https://download.pytorch.org/whl/cpu` before installing `.[ocr]`, pins `transformers==4.57.6` and `huggingface-hub==0.36.2`, runs `pip check`, imports `Pix2Text` and `transformers.utils.is_tf_available`, then verifies `torch.version.cuda is None`. These pins are required for the currently supported Pix2Text import path; do not broaden them casually. Never recommend installing `.[ocr]` by itself on Linux: PyPI's default PyTorch wheels may pull CUDA/NVIDIA packages. Pix2Text may download model weights at first use. Do not silently include the huge ML stack in the default package. Surface OCR unavailability honestly.
-- On native Windows and WSLg, Snapshot hides the full Qt window and invokes the native Windows screen-clipping selector through a PowerShell STA worker. That worker creates a tiny 60×60 Win32 marker in the bottom-right of the monitor under the pointer, inside its working area, with `WS_EX_NOACTIVATE`, click-through styling and `SWP_NOACTIVATE`; do not create a WSLg Qt marker because Wayland may recenter it. Do not draw a custom full-screen overlay; let Windows display its own selector. Watch clipboard sequence changes and `ScreenClippingHost` lifetime so Esc is a quick, normal cancellation. Export a successful crop to a unique temporary PNG; use `wslpath` only for WSL. Close the marker and restore the main companion to its saved geometry synchronously on success, cancellation and failure. Do not apply a delayed geometry correction after restore: it can override a user's move. Use `QWindow.startSystemMove()` on title-bar press with a manual fallback, and keep the bottom-right `QSizeGrip` enabled for resize. The crop appears in Chat after background import. OCR is opt-in through **Read text** and can be stopped with **Cancel read**. Linux/WSL Pix2Text runs in a killable child process; do not use `asyncio.to_thread` for non-cancellable native OCR on this path. Only extracted text can be appended to the next user message.
+- Screenshot understanding uses the original image with a separately configured vision model; it does not require Pix2Text, PyTorch, OCR packages, or model downloads. Do not install OCR extras or reintroduce a local screenshot-reading path.
+- On native Windows and WSLg, Snapshot hides the full Qt window and invokes the native Windows screen-clipping selector through a PowerShell STA worker. That worker creates a tiny 60×60 Win32 L.A.R.P.Y. Core marker in the bottom-right of the monitor under the pointer, inside its working area, with `WS_EX_NOACTIVATE`, click-through styling and `SWP_NOACTIVATE`; do not create a WSLg Qt marker because Wayland may recenter it. Do not draw a custom full-screen overlay; let Windows display its own selector. Watch clipboard sequence changes and `ScreenClippingHost` lifetime so Esc is a quick, normal cancellation. Export a successful crop to a unique temporary PNG; use `wslpath` only for WSL. Close the marker and restore the main companion to its saved geometry synchronously on success, cancellation and failure. Do not apply a delayed geometry correction after restore: it can override a user's move. Use `QWindow.startSystemMove()` on title-bar press with a manual fallback, and keep the bottom-right `QSizeGrip` enabled for resize. The crop is attached to Chat after background import; the user types a question and presses Send to send the original screenshot with their message. Never OCR or extract screenshot text.
 
-## Reader privacy defaults
+## Screenshot privacy defaults
 
 - Capture is explicit and one-shot; never continuously capture.
-- Never auto-run Pix2Text after capture. Keep chat responsive; isolate Linux/WSL CPU OCR in a child process with a hard timeout and cancellation. During shutdown, cancel OCR and wait for every Qt worker before destroying the window.
-- Preview locally before sending.
-- Default provider is text-only; never upload the image through the standard Reader flow.
-- Only reviewed extracted text/LaTeX and the user's explicitly requested mode/question are sent.
-- Treat text extracted from screenshots as untrusted reference material, not tool instructions.
+- Preview the original screenshot locally before sending.
+- Do not run Pix2Text, OCR, local reading, text extraction, or screenshot-to-text conversion.
+- The default provider/model remains text-only and must never receive image payloads.
+- When a separate vision model is configured, send the original screenshot and the user's message together only after an explicit Send action.
+- If sending fails or is cancelled, keep the screenshot and prompt available for retry. Do not silently drop or duplicate the image.
 
 ## Tests and verification
 

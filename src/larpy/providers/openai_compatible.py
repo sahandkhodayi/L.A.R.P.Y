@@ -138,10 +138,15 @@ class OpenAICompatibleProvider:
         api_key: str,
         timeout: float = 60.0,
         transport: httpx.AsyncBaseTransport | None = None,
+        vision_model: str | None = None,
     ) -> None:
         self._base_url = validate_base_url(base_url)
         self._api_key = api_key
-        self._capabilities = ProviderCapabilities(supports_streaming=True, supports_vision=False)
+        self._vision_model = vision_model.strip() if vision_model and vision_model.strip() else None
+        self._capabilities = ProviderCapabilities(
+            supports_streaming=True,
+            supports_vision=self._vision_model is not None,
+        )
         self._client = httpx.AsyncClient(
             timeout=httpx.Timeout(timeout),
             transport=transport,
@@ -159,14 +164,25 @@ class OpenAICompatibleProvider:
 
     @property
     def capabilities(self) -> ProviderCapabilities:
-        # The configured TokenRouter free route is text-only; do not imply vision.
+        # Vision is enabled only when the user explicitly configures a separate
+        # model id; the default text-only route never receives image payloads.
         return self._capabilities
 
     async def stream_chat(
         self, messages: Sequence[ChatMessage], *, model: str
     ) -> AsyncIterator[StreamEvent]:
+        has_image = any(message.image_data_url is not None for message in messages)
+        request_model = model
+        if has_image:
+            if self._vision_model is None:
+                raise ProviderResponseError(
+                    "This model route does not support image input. Configure "
+                    "LARPY_VISION_PROVIDER=openai_compatible and LARPY_VISION_MODEL "
+                    "with an image-capable model, then retry. The screenshot remains local."
+                )
+            request_model = self._vision_model
         payload = {
-            "model": model,
+            "model": request_model,
             "messages": [message.to_wire() for message in messages],
             "stream": True,
         }

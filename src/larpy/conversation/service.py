@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import base64
 import contextlib
 from collections.abc import AsyncIterator
 from dataclasses import replace
+from pathlib import Path
 
+from larpy.capture.store import validate_image_bytes
 from larpy.errors import (
+    CaptureError,
     ConversationNotFoundError,
     InvalidInputError,
     ProviderResponseError,
@@ -207,10 +211,32 @@ class ConversationService:
         if not text:
             raise InvalidInputError("Message cannot be empty.")
 
-        request_messages = self._build_request_messages(text, source=source)
+        retry_existing_user = bool(
+            self._messages
+            and len(self._records) == len(self._messages)
+            and self._messages[-1].role is Role.USER
+            and self._messages[-1].content == text
+            and self._records[-1].source == source
+        )
+        request_messages = self._build_request_messages(
+            text,
+            source=source,
+            retry_existing_user=retry_existing_user,
+        )
+        if (
+            any(message.image_data_url is not None for message in request_messages)
+            and not self._provider.capabilities.supports_vision
+        ):
+            raise ProviderResponseError(
+                "The configured model route does not support image input. Set "
+                "LARPY_VISION_PROVIDER=openai_compatible and LARPY_VISION_MODEL to an "
+                "image-capable model in your L.A.R.P.Y. environment, then retry. "
+                "Your screenshot remains saved locally."
+            )
         self._streaming = True
         try:
-            self._record_user_message(text, source=source)
+            if not retry_existing_user:
+                self._record_user_message(text, source=source)
 
             chunks: list[str] = []
             async for event in self._provider.stream_chat(request_messages, model=self._model):
@@ -275,15 +301,62 @@ class ConversationService:
             return ()
         return () if record is None else record.warnings
 
+    def _image_data_url(self, extraction_id: int | None) -> str:
+        if extraction_id is None:
+            raise ProviderResponseError("The screenshot attachment is missing its local reference.")
+        record = self._store.get_extraction(extraction_id)
+        if record is None or not record.image_path:
+            raise ProviderResponseError(
+                "The saved screenshot could not be found. Capture it again and retry."
+            )
+        path = Path(record.image_path)
+        try:
+            image_bytes = path.read_bytes()
+        except OSError as exc:
+            raise ProviderResponseError(
+                "The saved screenshot could not be read. Capture it again and retry."
+            ) from exc
+        try:
+            _width, _height, image_format = validate_image_bytes(image_bytes)
+        except CaptureError as exc:
+            raise ProviderResponseError(f"The saved screenshot is invalid: {exc}") from exc
+        mime_type = {
+            "PNG": "image/png",
+            "JPEG": "image/jpeg",
+            "WEBP": "image/webp",
+            "BMP": "image/bmp",
+        }[image_format]
+        encoded = base64.b64encode(image_bytes).decode("ascii")
+        return f"data:{mime_type};base64,{encoded}"
+
     def _build_request_messages(
-        self, user_text: str, *, source: MessageSource | None = None
+        self,
+        user_text: str,
+        *,
+        source: MessageSource | None = None,
+        retry_existing_user: bool = False,
     ) -> list[ChatMessage]:
         messages: list[ChatMessage] = []
         if self._system_prompt:
             messages.append(ChatMessage(role=Role.SYSTEM, content=self._system_prompt))
         for index, message in enumerate(self._messages):
+            if retry_existing_user and index == len(self._messages) - 1:
+                continue
             record = self._records[index] if index < len(self._records) else None
             if (
+                record is not None
+                and record.source is not None
+                and record.source.kind == "image"
+                and message.role is Role.USER
+            ):
+                messages.append(
+                    ChatMessage(
+                        role=Role.USER,
+                        content=message.content,
+                        image_data_url=self._image_data_url(record.source.extraction_id),
+                    )
+                )
+            elif (
                 record is not None
                 and record.source is not None
                 and record.source.kind.startswith("extraction")
@@ -301,15 +374,26 @@ class ConversationService:
                 )
             else:
                 messages.append(message)
-        if source is not None and source.kind.startswith("extraction"):
+        if source is not None and source.kind == "image":
+            final_content = user_text
+            image_data_url = self._image_data_url(source.extraction_id)
+        elif source is not None and source.kind.startswith("extraction"):
             final_content = wrap_extraction_for_provider(
                 user_text,
                 mode=mode_from_source_kind(source.kind),
                 warnings=self._extraction_warnings(source.extraction_id),
             )
+            image_data_url = None
         else:
             final_content = user_text
-        messages.append(ChatMessage(role=Role.USER, content=final_content))
+            image_data_url = None
+        messages.append(
+            ChatMessage(
+                role=Role.USER,
+                content=final_content,
+                image_data_url=image_data_url,
+            )
+        )
         return messages
 
     def _record_user_message(self, text: str, *, source: MessageSource | None = None) -> None:
