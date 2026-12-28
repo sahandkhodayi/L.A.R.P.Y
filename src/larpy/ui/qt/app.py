@@ -8,7 +8,6 @@ source of truth for provider calls, local storage, capture, and image attachment
 from __future__ import annotations
 
 import base64
-import contextlib
 import os
 import shutil
 import subprocess
@@ -55,6 +54,10 @@ from larpy.providers import create_provider
 from larpy.reader import ReaderService
 from larpy.storage.sqlite import SQLiteConversationStore
 from larpy.ui.desktop.controller import DesktopRuntime, RuntimeInfo
+
+DEFAULT_SNAPSHOT_PROMPT = (
+    "Analyze this screenshot. Explain what you see and help me understand its contents."
+)
 
 PALETTE = {
     "bg": "#09090d",
@@ -352,6 +355,9 @@ public static class LarpyClipboardSequence {
 
     [DllImport("user32.dll", EntryPoint = "SetWindowLongW", SetLastError = true)]
     public static extern int SetWindowLong(IntPtr window, int index, int value);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowDisplayAffinity", SetLastError = true)]
+    public static extern bool SetWindowDisplayAffinity(IntPtr window, uint affinity);
 }
 '@
 
@@ -430,6 +436,13 @@ try {
         $markerForm.Width, $markerForm.Height, 0x0050
     ) | Out-Null
     [LarpyClipboardSequence]::ShowWindow($markerHandle, 4) | Out-Null
+    try {
+        # WDA_EXCLUDEFROMCAPTURE: visible on the desktop for the user, but never
+        # included in Windows screen captures (including Snipping Tool).
+        [LarpyClipboardSequence]::SetWindowDisplayAffinity($markerHandle, 0x00000011) | Out-Null
+    } catch {
+        # Older Windows builds without display-affinity support remain usable.
+    }
     [Windows.Forms.Application]::DoEvents()
 
     $before = [LarpyClipboardSequence]::GetClipboardSequenceNumber()
@@ -445,10 +458,7 @@ try {
         Start-Sleep -Milliseconds 100
         [Windows.Forms.Application]::DoEvents()
 
-        if (
-            $hostSeen -and
-            (([LarpyClipboardSequence]::GetAsyncKeyState(0x1B) -band 0x8000) -ne 0)
-        ) {
+        if (([LarpyClipboardSequence]::GetAsyncKeyState(0x1B) -band 0x8000) -ne 0) {
             return 'CANCELLED'
         }
 
@@ -631,72 +641,6 @@ def _build_runtime(settings: Settings) -> DesktopRuntime:
     )
 
 
-def _install_ocr_cpu() -> dict[str, str]:
-    """Install CPU-only OCR into the exact interpreter running this app."""
-    project_root = Path(__file__).resolve().parents[4]
-    if not (project_root / "pyproject.toml").is_file():
-        raise RuntimeError(
-            "The source project is not available beside this app. "
-            "Run bash scripts/install-ocr-cpu.sh from the L.A.R.P.Y. repository "
-            "after activating the same Python environment used to launch the app."
-        )
-
-    environment = os.environ.copy()
-    environment["PYTHON"] = sys.executable
-    logs: list[str] = []
-
-    if os.name == "posix":
-        script = project_root / "scripts" / "install-ocr-cpu.sh"
-        if not script.is_file():
-            raise RuntimeError(f"The CPU OCR installer is missing: {script}")
-        commands = [["bash", str(script)]]
-    elif sys.platform == "win32":
-        commands = [
-            [sys.executable, "-m", "pip", "install", "--upgrade", "pip"],
-            [
-                sys.executable,
-                "-m",
-                "pip",
-                "install",
-                "--index-url",
-                "https://download.pytorch.org/whl/cpu",
-                "torch",
-                "torchvision",
-            ],
-            [sys.executable, "-m", "pip", "install", "-e", ".[ocr]"],
-            [
-                sys.executable,
-                "-c",
-                "from transformers.utils import is_tf_available; "
-                "from pix2text import Pix2Text; "
-                "print('Pix2Text and Transformers imports OK', is_tf_available())",
-            ],
-        ]
-    else:
-        raise RuntimeError(
-            "The one-click CPU OCR installer currently supports Windows and Linux/WSL."
-        )
-
-    for command in commands:
-        result = subprocess.run(
-            command,
-            cwd=project_root,
-            env=environment,
-            capture_output=True,
-            text=True,
-            timeout=1800,
-            check=False,
-        )
-        output = "\n".join(part for part in (result.stdout, result.stderr) if part).strip()
-        if output:
-            logs.extend(output.splitlines()[-30:])
-        if result.returncode != 0:
-            tail = "\n".join(logs[-35:]) or "(installer produced no output)"
-            raise RuntimeError(f"CPU OCR installation failed (exit {result.returncode}).\n\n{tail}")
-
-    return {"python": sys.executable, "output": "\n".join(logs[-12:])}
-
-
 class WorkerSignals(QObject):
     succeeded = Signal(str, object)
     failed = Signal(str, str)
@@ -712,10 +656,12 @@ class FunctionWorker(QRunnable):
 
     def run(self) -> None:
         try:
-            self.signals.succeeded.emit(self.name, self.function())
-        except Exception as exc:  # noqa: BLE001 - surfaced safely in the UI
+            result = self.function()
+        except BaseException as exc:  # noqa: BLE001 - never leave a capture worker hung
             message = _record_exception(f"{self.name} task", exc)
             self.signals.failed.emit(self.name, message)
+        else:
+            self.signals.succeeded.emit(self.name, result)
         finally:
             self.signals.finished.emit(self.name)
 
@@ -851,7 +797,7 @@ class CompanionWindow(QMainWindow):
         self._stream_timer = QTimer(self)
         self._stream_timer.setInterval(28)
         self._stream_timer.timeout.connect(self._reveal_stream_word)
-        self._pending_snapshot_text = ""
+        self._pending_user_bubble: QTextBrowser | None = None
         self._current_extraction_id: int | None = None
         self._current_image_data: str | None = None
         self._state: dict[str, Any] = {}
@@ -859,11 +805,13 @@ class CompanionWindow(QMainWindow):
         self._snapshot_attachment_data_url: str | None = None
         self._snapshot_attachment_conversation_id: int | None = None
         self._snapshot_attachment_extraction_id: int | None = None
-        self._snapshot_text_ready = False
-        self._snapshot_read_button: QPushButton | None = None
-        self._ocr_in_progress = False
-        self._ocr_cancel_requested = False
-        self._ocr_install_in_progress = False
+        self._snapshot_capture_busy = False
+        self._snapshot_prompt_at_capture: str | None = None
+        self._pending_capture_mode: str | None = None
+        self._capture_start_timer = QTimer(self)
+        self._capture_start_timer.setSingleShot(True)
+        self._capture_start_timer.setInterval(350)
+        self._capture_start_timer.timeout.connect(self._begin_pending_capture)
         self._closing = False
         self._allow_close = False
         self._close_finalizing = False
@@ -1056,14 +1004,9 @@ class CompanionWindow(QMainWindow):
         self.chat_stop_button = QPushButton("Stop")
         self.chat_stop_button.setVisible(False)
         self.chat_stop_button.clicked.connect(self._cancel_chat)
-        self.ocr_cancel_button = QPushButton("Cancel read")
-        self.ocr_cancel_button.setObjectName("quiet")
-        self.ocr_cancel_button.setVisible(False)
-        self.ocr_cancel_button.clicked.connect(self._cancel_ocr)
         controls.addWidget(self.snapshot_button)
         controls.addWidget(tools_button)
         controls.addStretch(1)
-        self.ocr_cancel_button.hide()
         controls.addWidget(self.chat_stop_button)
         controls.addWidget(self.chat_send_button)
         composer_layout.addLayout(controls)
@@ -1112,23 +1055,17 @@ class CompanionWindow(QMainWindow):
         layout.addWidget(self.image_preview, 1)
 
         privacy_hint = QLabel(
-            "L.A.R.P.Y. does not read screenshots locally. Return to Chat, type your question, "
-            "and press Send to share the original image with your message."
+            "Images stay on this device until sent. L.A.R.P.Y. does not read screenshot text "
+            "locally: Snapshot sends the original image to your configured vision model."
         )
         privacy_hint.setWordWrap(True)
         privacy_hint.setObjectName("small")
         layout.addWidget(privacy_hint)
 
-        # Keep hidden legacy widgets for safe shutdown of older in-flight Reader tasks;
-        # no OCR/editor control is exposed in the current UI.
-        self.reader_editor = QPlainTextEdit(page)
-        self.reader_editor.hide()
-        self.reader_question = QLineEdit(page)
-        self.reader_question.hide()
-        self.ocr_button = QPushButton(page)
-        self.ocr_button.hide()
-        self.reader_feedback = QLabel(page)
-        self.reader_feedback.hide()
+        self.reader_feedback = QLabel("")
+        self.reader_feedback.setWordWrap(True)
+        self.reader_feedback.setObjectName("small")
+        layout.addWidget(self.reader_feedback)
         return page
 
     def _build_settings_page(self) -> QWidget:
@@ -1189,12 +1126,16 @@ class CompanionWindow(QMainWindow):
         vision_route = (
             f"Configured vision model: {self.settings.vision_model}"
             if self.settings.vision_model
-            else "Vision model not configured. See LARPY_VISION_MODEL in .env.example."
+            else (
+                "Vision model not configured. Set LARPY_VISION_PROVIDER=openai_compatible "
+                "and LARPY_VISION_MODEL in ~/.larpy/.env, then restart L.A.R.P.Y."
+            )
         )
         privacy_copy = QLabel(
-            "Screenshots stay on this device until you press Send. Then the original image "
-            "and your message are sent together to the configured vision model. The default "
-            "text-only model route never receives image payloads.\n\n" + vision_route
+            "Screenshots stay on this device until you take a Snapshot. After capture, the "
+            "original image and your prompt are sent automatically to the configured vision "
+            "model. The default text-only model route never receives image payloads.\n\n"
+            + vision_route
         )
         privacy_copy.setWordWrap(True)
         privacy_copy.setObjectName("muted")
@@ -1204,7 +1145,7 @@ class CompanionWindow(QMainWindow):
 
         limits = QLabel(
             "From WSLg, Snapshot opens Windows Snipping Tool and returns the original image "
-            "to Chat. Screenshot text is not extracted locally."
+            "to Chat. Screenshot text is never read or converted to text locally."
         )
         limits.setObjectName("small")
         limits.setWordWrap(True)
@@ -1241,37 +1182,18 @@ class CompanionWindow(QMainWindow):
         if self._closing:
             return
         if name == "bootstrap":
-            self._ocr_install_in_progress = False
-            self._apply_state(result)
-            startup_error = result.get("startup_error")
-            ocr_state = result.get("reader", {}).get("ocr", {})
-            ocr_available = bool(ocr_state.get("available"))
-            self._configure_ocr_action_buttons()
-            if not ocr_available:
-                self.reader_feedback.setText(
-                    str(ocr_state.get("reason") or "Local OCR is not installed.")
-                    + " Choose Install OCR (CPU) to set it up in this environment."
-                )
-            else:
-                self.reader_feedback.setText(
-                    "Local Pix2Text is ready · review extracted text before sending."
-                )
-            if startup_error:
-                self._set_status("CHECK STORAGE")
-                self.connection_feedback.setText(startup_error)
-            else:
-                self._set_status("READY")
-        elif name == "install_ocr":
-            # Keep install actions disabled until bootstrap verifies Pix2Text in
-            # this interpreter; otherwise users can accidentally start two installs.
-            self._ocr_install_in_progress = True
-            self.reader_feedback.setText("CPU OCR installed · verifying this environment…")
-            self._set_status("CHECKING OCR")
-            self._configure_ocr_action_buttons()
-            self._run_task("bootstrap", self.runtime.bootstrap)
+            if isinstance(result, dict):
+                self._apply_state(result)
+                startup_error = result.get("startup_error")
+                if startup_error:
+                    self._set_status("CHECK STORAGE")
+                    self.connection_feedback.setText(str(startup_error))
+                    return
+            self._set_status("READY")
         elif name == "windows_region_capture":
             if not result:
                 self._restore_after_capture()
+                self._clear_snapshot_capture_state()
                 self._set_status("SNAPSHOT CANCELLED")
                 self._set_reader_status("Snapshot cancelled. Nothing was saved.")
                 return
@@ -1280,73 +1202,15 @@ class CompanionWindow(QMainWindow):
             # background import finishes so two captures cannot race each other.
             self._restore_after_capture(reenable_actions=False)
             self._set_status("IMPORTING SNAPSHOT")
-            self._set_reader_status("Screenshot captured · adding it to Chat…")
-            self._run_task(
-                "windows_snip_import",
-                lambda: self.runtime.import_image_path(image_path),
-            )
-        elif name in ("import", "capture", "windows_snip_import", "ocr", "save_reader"):
-            if name == "windows_snip_import":
-                self.snapshot_button.setEnabled(True)
-                self.capture_button.setEnabled(True)
-            if name == "capture" or (
-                name == "windows_snip_import" and self._capture_geometry is not None
-            ):
-                self._restore_after_capture()
-            if result.get("cancelled"):
-                self._set_reader_status("Capture cancelled")
-                return
-            extraction = result.get("extraction") or result
-            self._set_reader_content(extraction)
-            if name in ("import", "windows_snip_import", "capture") and self._current_image_data:
-                active = self._state.get("active_conversation") or {}
-                active_id = active.get("id")
-                self._snapshot_attachment_conversation_id = (
-                    active_id if isinstance(active_id, int) else None
-                )
-                self._snapshot_text_ready = False
-                self._snapshot_attachment_data_url = self._current_image_data
-                self._snapshot_attachment_extraction_id = self._current_extraction_id
-                self.chat_page_add_snapshot_attachment(
-                    self._current_image_data,
-                    self._current_extraction_id,
-                )
-            if name in ("import", "windows_snip_import", "capture"):
-                self._set_page("chat")
-                self._set_reader_status(
-                    "Image attached. Type your question and press Send to share the image "
-                    "and message together."
-                )
-                self._set_status("SNAPSHOT READY")
-            if name in ("capture", "windows_snip_import", "import"):
-                self._set_reader_status("Image ready · add a message to ask about it")
-            elif name == "ocr":
-                self._ocr_in_progress = False
-                self._ocr_cancel_requested = False
-                self.ocr_cancel_button.setVisible(False)
-                self._snapshot_text_ready = True
-                self._configure_ocr_action_buttons()
-                self._set_reader_content(extraction)
-                extracted_text = str(extraction.get("markdown", "")).strip()
-                if extracted_text:
-                    self._pending_snapshot_text = extracted_text
-                    self.chat_page_add_bubble(
-                        "assistant",
-                        "Screenshot captured. I’ve read the text locally — ask me about it.",
-                    )
-                    self._set_reader_status(
-                        "Screenshot text is ready and will be included with your next message."
-                    )
-                    self._set_status("SNAPSHOT READY")
-                else:
-                    self._set_reader_status(
-                        "OCR complete · no text found. You can edit it in Snapshot."
-                    )
-            else:
-                self._set_reader_status("Page saved locally")
-        elif name == "send_reader":
-            self._set_page("chat")
-            self._set_status("WORKING")
+            self._set_reader_status("Screenshot captured · sending it to Chat…")
+            selected_image_path = image_path
+
+            def import_snipped_image() -> dict[str, Any]:
+                return self.runtime.import_image_path(selected_image_path)
+
+            self._run_task("windows_snip_import", import_snipped_image)
+        elif name in ("import", "capture", "windows_snip_import"):
+            self._handle_image_import_success(name, result)
         elif name == "test_connection":
             self.test_connection_button.setEnabled(True)
             success = result.get("status") == "ok" or bool(
@@ -1368,23 +1232,13 @@ class CompanionWindow(QMainWindow):
             self._set_status("CONNECTED" if success else "API ERROR")
         elif name == "load_conversation":
             active = result.get("active_conversation") or {}
-            target_id = active.get("id")
+            target_id = active.get("id") if isinstance(active, dict) else None
             if target_id != self._snapshot_attachment_conversation_id:
-                self._snapshot_attachment_data_url = None
-                self._snapshot_attachment_conversation_id = None
-                self._snapshot_attachment_extraction_id = None
-                self._snapshot_text_ready = False
-                self._snapshot_read_button = None
-                self._pending_snapshot_text = ""
+                self._clear_snapshot_attachment()
             self._apply_state(result)
             self._set_page("chat")
         elif name == "new_conversation":
-            self._snapshot_attachment_data_url = None
-            self._snapshot_attachment_conversation_id = None
-            self._snapshot_attachment_extraction_id = None
-            self._snapshot_text_ready = False
-            self._snapshot_read_button = None
-            self._pending_snapshot_text = ""
+            self._clear_snapshot_attachment()
             self._apply_state(result)
             self.chat_page_clear()
             self._set_page("chat")
@@ -1392,6 +1246,134 @@ class CompanionWindow(QMainWindow):
             self._set_page("chat")
         elif name == "cancel_turn":
             self._set_status("STOPPED")
+
+    def _clear_snapshot_attachment(self) -> None:
+        self._snapshot_attachment_data_url = None
+        self._snapshot_attachment_conversation_id = None
+        self._snapshot_attachment_extraction_id = None
+        self._snapshot_prompt_at_capture = None
+
+    def _reset_capture_flags(self) -> None:
+        self._snapshot_capture_busy = False
+        self._pending_capture_mode = None
+        if self._capture_start_timer.isActive():
+            self._capture_start_timer.stop()
+
+    def _clear_snapshot_capture_state(self) -> None:
+        self._reset_capture_flags()
+        self._snapshot_prompt_at_capture = None
+
+    def _handle_image_import_success(self, name: str, result: Any) -> None:
+        if name in ("windows_snip_import", "capture"):
+            if (
+                name == "capture"
+                or not self.isVisible()
+                or self._capture_geometry is not None
+            ):
+                self._restore_after_capture()
+            else:
+                self.snapshot_button.setEnabled(True)
+                self.capture_button.setEnabled(True)
+        payload = result if isinstance(result, dict) else {}
+        if payload.get("cancelled"):
+            self._clear_snapshot_capture_state()
+            self._set_status("SNAPSHOT CANCELLED")
+            self._set_reader_status("Capture cancelled")
+            return
+        extraction = payload.get("extraction") or payload
+        if not isinstance(extraction, dict):
+            self._fail_reader_operation(name, "The image response was invalid.")
+            return
+        self._set_reader_content(extraction)
+        if not self._current_image_data or not isinstance(self._current_extraction_id, int):
+            self._fail_reader_operation(
+                name, "The image preview could not be loaded. Capture or import it again."
+            )
+            return
+        active = self._state.get("active_conversation") or {}
+        active_id = active.get("id") if isinstance(active, dict) else None
+        self._snapshot_attachment_conversation_id = (
+            active_id if isinstance(active_id, int) else None
+        )
+        self._snapshot_attachment_data_url = self._current_image_data
+        self._snapshot_attachment_extraction_id = self._current_extraction_id
+        self.chat_page_render(self._state.get("messages", []))
+        self._set_page("chat")
+        if self._snapshot_capture_busy and name in ("capture", "windows_snip_import"):
+            self._reset_capture_flags()
+            self._auto_send_snapshot()
+        else:
+            self._clear_snapshot_capture_state()
+            self._set_reader_status(
+                "Image attached. Type your message and press Send to share the image and text."
+            )
+            self._set_status("SNAPSHOT READY")
+
+    def _auto_send_snapshot(self) -> None:
+        captured_prompt = (self._snapshot_prompt_at_capture or "").strip()
+        self._snapshot_prompt_at_capture = None
+        if not self._snapshot_attachment_data_url or not isinstance(
+            self._snapshot_attachment_extraction_id, int
+        ):
+            self._set_status("SNAPSHOT FAILED")
+            self._set_reader_status("Screenshot could not be attached to the message.")
+            self.chat_page_add_bubble(
+                "assistant",
+                "Screenshot captured locally, but it could not be attached. Capture it again.",
+            )
+            return
+        current = self.composer.toPlainText().strip()
+        prompt = current or captured_prompt or DEFAULT_SNAPSHOT_PROMPT
+        if current != prompt:
+            self.composer.setPlainText(prompt)
+        if self._streaming or self._turn_start_pending:
+            self._set_status("WAIT FOR THE CURRENT REPLY")
+            self._set_reader_status(
+                "Screenshot ready, but a reply is already in progress. Press Send when ready."
+            )
+            return
+        self._set_reader_status("Sending screenshot to the configured vision model…")
+        self._send_chat()
+
+    def _fail_reader_operation(self, name: str, message: str) -> None:
+        if name in ("windows_snip_import", "capture"):
+            self._restore_after_capture()
+            self._clear_snapshot_capture_state()
+            self._set_status("SNAPSHOT FAILED")
+            prefix = (
+                "Screenshot import failed" if name == "windows_snip_import" else "Snapshot failed"
+            )
+            self.chat_page_add_bubble("assistant", f"{prefix}: {message}")
+        self._set_reader_status(message)
+
+    def _discard_pending_user_bubble(self) -> None:
+        browser = self._pending_user_bubble
+        self._pending_user_bubble = None
+        if browser is None:
+            return
+        frame = browser.parentWidget()
+        if frame is None:
+            return
+        parent = frame.parentWidget()
+        if parent is not None:
+            layout = parent.layout()
+            if layout is not None:
+                layout.removeWidget(frame)
+        frame.setParent(None)
+        frame.deleteLater()
+
+    def _merge_backend_metadata(self, event: dict[str, Any]) -> None:
+        for key in ("conversations", "active_conversation", "model", "capabilities", "streaming"):
+            if key in event:
+                self._state[key] = event[key]
+        active = self._state.get("active_conversation") or {}
+        active_id = active.get("id") if isinstance(active, dict) else None
+        if (
+            isinstance(active_id, int)
+            and self._snapshot_attachment_data_url
+            and self._snapshot_attachment_conversation_id is None
+        ):
+            self._snapshot_attachment_conversation_id = active_id
 
     def _task_failed(self, name: str, message: str) -> None:
         if self._closing:
@@ -1401,62 +1383,36 @@ class CompanionWindow(QMainWindow):
             self.test_connection_button.setEnabled(True)
             self.connection_feedback.setText(message)
             self.connection_feedback.setStyleSheet(f"color:{PALETTE['danger']};")
-        elif name == "install_ocr":
-            self._ocr_install_in_progress = False
-            self._configure_ocr_action_buttons()
-            self._set_status("OCR INSTALL FAILED")
-            self.reader_feedback.setText(message)
-            self.chat_page_add_bubble("assistant", f"CPU OCR could not be installed: {message}")
-        elif name == "ocr":
-            self._ocr_in_progress = False
-            was_cancelled = self._ocr_cancel_requested
-            self._ocr_cancel_requested = False
-            self.ocr_cancel_button.setVisible(False)
-            self._configure_ocr_action_buttons()
-            if was_cancelled:
-                self._set_status("READING STOPPED")
-                self._set_reader_status("Local reading cancelled.")
-            else:
-                lowered = message.lower()
-                if (
-                    "runtime dependency is missing" in lowered
-                    or "its imports failed" in lowered
-                    or "package is not installed" in lowered
-                ):
-                    reader_state = self._state.setdefault("reader", {})
-                    reader_state["ocr"] = {"available": False, "reason": message}
-                    self._configure_ocr_action_buttons()
-                self._set_reader_status(message)
-                self.chat_page_add_bubble(
-                    "assistant", f"Screenshot captured, but local reading failed: {message}"
-                )
         elif name == "windows_snip_import":
-            self.snapshot_button.setEnabled(True)
-            self.capture_button.setEnabled(True)
-            if not self.isVisible():
-                self._restore_after_capture()
-            self._set_status("SNAPSHOT FAILED")
-            self.chat_page_add_bubble("assistant", f"Screenshot import failed: {message}")
-        elif name in ("import", "capture"):
-            if name == "capture":
-                self._restore_after_capture()
+            self._fail_reader_operation(name, message)
+        elif name == "import":
             self._set_reader_status(message)
+        elif name == "capture":
+            self._fail_reader_operation(name, message)
         elif name == "windows_region_capture":
             self._restore_after_capture()
+            self._clear_snapshot_capture_state()
             self._set_status("SNAPSHOT FAILED")
+            self._set_reader_status(message)
             self.chat_page_add_bubble("assistant", f"Snapshot failed: {message}")
         elif name == "start_turn":
             self._turn_start_pending = False
             self.chat_send_button.setVisible(True)
             self.chat_stop_button.setVisible(False)
+            self._discard_pending_user_bubble()
             self.chat_page_add_bubble("assistant", f"**Could not send message**\n\n{message}")
             if not self.composer.toPlainText().strip() and self._last_submitted_text:
                 self.composer.setPlainText(self._last_submitted_text)
+                cursor = self.composer.textCursor()
+                cursor.movePosition(QTextCursor.MoveOperation.End)
+                self.composer.setTextCursor(cursor)
+            if self._snapshot_attachment_data_url:
+                self._set_reader_status(
+                    "Screenshot and message kept for retry. Fix the configuration and press Send."
+                )
             self.composer.setFocus()
             self._scroll_chat_to_bottom()
         elif name == "bootstrap":
-            self._ocr_install_in_progress = False
-            self._configure_ocr_action_buttons()
             QMessageBox.critical(self, "L.A.R.P.Y. could not start", message)
         else:
             self.reader_feedback.setText(message)
@@ -1489,11 +1445,10 @@ class CompanionWindow(QMainWindow):
             self._set_status("WRITING")
         elif event_type == "turn_complete":
             # The attachment is now persisted with the completed user message;
-            # clear only the pending composer reference before re-rendering history.
-            self._snapshot_attachment_data_url = None
-            self._snapshot_attachment_conversation_id = None
-            self._snapshot_attachment_extraction_id = None
-            self._snapshot_read_button = None
+            # clear the pending runtime reference before re-rendering history.
+            self._clear_snapshot_attachment()
+            self._reset_capture_flags()
+            self._pending_user_bubble = None
             self._stream_timer.stop()
             self._stream_display_text = self._stream_text
             if self._stream_browser is not None:
@@ -1515,6 +1470,7 @@ class CompanionWindow(QMainWindow):
             self._stream_pending_text = ""
             self.chat_send_button.setVisible(True)
             self.chat_stop_button.setVisible(False)
+            self._discard_pending_user_bubble()
             message = str(event.get("message", "The request failed."))
             if self._stream_browser is not None and self._stream_text:
                 # Finish rendering the received text, then make the failure visible.
@@ -1534,6 +1490,11 @@ class CompanionWindow(QMainWindow):
                 cursor = self.composer.textCursor()
                 cursor.movePosition(QTextCursor.MoveOperation.End)
                 self.composer.setTextCursor(cursor)
+            self._merge_backend_metadata(event)
+            if self._snapshot_attachment_data_url:
+                self._set_reader_status(
+                    "Screenshot and message kept for retry. Press Send to try again."
+                )
             self.composer.setFocus()
             self._scroll_chat_to_bottom()
             self._set_status("API ERROR")
@@ -1544,6 +1505,7 @@ class CompanionWindow(QMainWindow):
             self._stream_pending_text = ""
             self.chat_send_button.setVisible(True)
             self.chat_stop_button.setVisible(False)
+            self._discard_pending_user_bubble()
             if self._stream_browser is not None and self._stream_text:
                 self._stream_browser.setMarkdown(self._stream_text)
                 self.chat_page_add_bubble(
@@ -1558,13 +1520,14 @@ class CompanionWindow(QMainWindow):
                 cursor = self.composer.textCursor()
                 cursor.movePosition(QTextCursor.MoveOperation.End)
                 self.composer.setTextCursor(cursor)
+            self._merge_backend_metadata(event)
+            if self._snapshot_attachment_data_url:
+                self._set_reader_status(
+                    "Screenshot and message kept for retry. Press Send to try again."
+                )
             self.composer.setFocus()
             self._scroll_chat_to_bottom()
             self._set_status("STOPPED")
-        elif event_type == "reader_ocr_started":
-            self._set_reader_status("Reading page locally…")
-        elif event_type == "reader_ocr_error":
-            self._set_reader_status(str(event.get("message", "OCR failed.")))
 
     def _build_empty_state(self) -> QFrame:
         frame = QFrame()
@@ -1577,7 +1540,7 @@ class CompanionWindow(QMainWindow):
         heading.setAlignment(Qt.AlignmentFlag.AlignCenter)
         heading.setStyleSheet("font-size:20px;font-weight:750;color:#eeeaf5;")
         description = QLabel(
-            "Ask a question, work through a problem, or bring a page into the chat."
+            "Ask a question, work through a problem, or take a Snapshot to explore an image."
         )
         description.setAlignment(Qt.AlignmentFlag.AlignCenter)
         description.setWordWrap(True)
@@ -1689,13 +1652,11 @@ class CompanionWindow(QMainWindow):
             )
         )
         preview.setToolTip(
-            "The original screenshot stays local until you send your message. "
-            "It is then sent directly to the configured vision model."
+            "The original screenshot is sent directly to the configured vision model; "
+            "it is never converted to text locally."
         )
         attachment_layout.addWidget(caption)
         attachment_layout.addWidget(preview)
-        # OCR is deliberately not part of the screenshot-to-chat workflow.
-        self._snapshot_read_button = None
 
         row = QHBoxLayout()
         row.addStretch(1)
@@ -1716,6 +1677,7 @@ class CompanionWindow(QMainWindow):
             if widget is not None:
                 widget.deleteLater()
         self._empty_state = None
+        self._pending_user_bubble = None
 
         visible_messages = [
             message
@@ -1807,6 +1769,9 @@ class CompanionWindow(QMainWindow):
         text = self.composer.toPlainText().strip()
         if not text or self._streaming or self._turn_start_pending:
             return
+        if self._snapshot_capture_busy:
+            self._set_status("WAIT FOR SNAPSHOT")
+            return
         attachment_id = self._snapshot_attachment_extraction_id
         if self._snapshot_attachment_data_url and not isinstance(attachment_id, int):
             self._set_status("SCREENSHOT NOT READY")
@@ -1817,7 +1782,7 @@ class CompanionWindow(QMainWindow):
             )
             return
         active = self._state.get("active_conversation") or {}
-        active_id = active.get("id")
+        active_id = active.get("id") if isinstance(active, dict) else None
         if (
             attachment_id is not None
             and self._snapshot_attachment_conversation_id != active_id
@@ -1832,16 +1797,23 @@ class CompanionWindow(QMainWindow):
         self._turn_start_pending = True
         self._last_submitted_text = text
         self.composer.clear()
-        self.chat_page_add_bubble("user", text)
+        self._discard_pending_user_bubble()
+        self._pending_user_bubble = self.chat_page_add_bubble("user", text)
         if isinstance(attachment_id, int):
-            self._run_task(
-                "start_turn",
-                lambda selected=attachment_id, prompt=text: self.runtime.start_image_turn(
-                    prompt, selected
-                ),
-            )
+            selected_extraction_id = attachment_id
+            submitted_text = text
+
+            def send_image_turn() -> dict[str, Any]:
+                return self.runtime.start_image_turn(submitted_text, selected_extraction_id)
+
+            self._run_task("start_turn", send_image_turn)
         else:
-            self._run_task("start_turn", lambda prompt=text: self.runtime.start_turn(prompt))
+            submitted_text = text
+
+            def send_text_turn() -> dict[str, Any]:
+                return self.runtime.start_turn(submitted_text)
+
+            self._run_task("start_turn", send_text_turn)
         self._set_status("SENDING")
         # A mouse click gives the Send button focus; put keyboard focus back
         # into the editor immediately so the next typed message is not lost.
@@ -1852,13 +1824,13 @@ class CompanionWindow(QMainWindow):
             self._run_task("cancel_turn", self.runtime.cancel_turn)
 
     def _new_conversation(self) -> None:
-        if self._streaming or self._turn_start_pending:
+        if self._streaming or self._turn_start_pending or self._snapshot_capture_busy:
             self._set_status("WAIT FOR THE CURRENT REPLY")
             return
         self._run_task("new_conversation", self.runtime.new_conversation)
 
     def _load_conversation(self, conversation_id: int) -> None:
-        if self._streaming or self._turn_start_pending:
+        if self._streaming or self._turn_start_pending or self._snapshot_capture_busy:
             self._set_status("WAIT FOR THE CURRENT REPLY")
             return
         self._run_task(
@@ -1908,7 +1880,14 @@ class CompanionWindow(QMainWindow):
             self._run_task("import", lambda: self.runtime.import_image_path(path))
 
     def _capture_screen(self) -> None:
-        """Switch to the tiny L.A.R.P.Y. mascot while the desktop selector is active."""
+        """Hide L.A.R.P.Y., open native capture, then auto-send the original image."""
+        if self._closing or self._snapshot_capture_busy:
+            return
+        if self._streaming or self._turn_start_pending:
+            self._set_status("WAIT FOR THE CURRENT REPLY")
+            return
+        self._snapshot_prompt_at_capture = self.composer.toPlainText()
+        self._snapshot_capture_busy = True
         self._set_reader_status("Select a region. Press Esc to cancel.")
         self._capture_geometry = self.geometry()
         self.snapshot_button.setEnabled(False)
@@ -1916,18 +1895,9 @@ class CompanionWindow(QMainWindow):
         self._set_status("SNIPPING")
         is_wsl, _wslg = detect_wsl_environment(os.environ)
         uses_windows_snipping = sys.platform == "win32" or is_wsl
+        self._pending_capture_mode = "windows" if uses_windows_snipping else "capture"
         self._enter_capture_mode(host_managed=uses_windows_snipping)
-
-        if uses_windows_snipping:
-            QTimer.singleShot(350, self._begin_windows_region_capture)
-            return
-
-        QTimer.singleShot(
-            350,
-            lambda: self._run_task(
-                "capture", lambda: self.runtime.capture_page(prefer_region=True)
-            ),
-        )
+        self._capture_start_timer.start()
 
     def _enter_capture_mode(self, *, host_managed: bool = False) -> None:
         """Hide Qt; Windows/WSL use a real host-side marker to avoid Wayland recentering."""
@@ -1949,6 +1919,25 @@ class CompanionWindow(QMainWindow):
             )
         mini.show()
 
+    def _begin_pending_capture(self) -> None:
+        """Start the capture selected by Snapshot after the hide repaint tick."""
+        mode = self._pending_capture_mode
+        self._pending_capture_mode = None
+        if self._closing or not self._snapshot_capture_busy:
+            return
+        if mode == "windows":
+            self._begin_windows_region_capture()
+        elif mode == "capture":
+            self._run_task(
+                "capture",
+                lambda: self.runtime.capture_page(prefer_region=True),
+            )
+        else:
+            self._restore_after_capture()
+            self._clear_snapshot_capture_state()
+            self._set_status("SNAPSHOT FAILED")
+            self._set_reader_status("Snapshot capture could not start. Try again.")
+
     def _begin_windows_region_capture(self) -> None:
         """Run the native Windows desktop selector outside the Qt GUI thread."""
         is_wsl, _wslg = detect_wsl_environment(os.environ)
@@ -1959,6 +1948,8 @@ class CompanionWindow(QMainWindow):
 
     def _restore_after_capture(self, *, reenable_actions: bool = True) -> None:
         self._drag_offset = None
+        if self._capture_start_timer.isActive():
+            self._capture_start_timer.stop()
         if reenable_actions:
             self.snapshot_button.setEnabled(True)
             self.capture_button.setEnabled(True)
@@ -1980,7 +1971,7 @@ class CompanionWindow(QMainWindow):
         if self.pages.currentIndex() == 0:
             self.composer.setFocus()
         elif self.pages.currentIndex() == 1:
-            self.reader_editor.setFocus()
+            self.capture_button.setFocus()
 
     def _set_reader_content(self, extraction: dict[str, Any]) -> None:
         identifier = extraction.get("id")
@@ -2006,168 +1997,6 @@ class CompanionWindow(QMainWindow):
             except (ValueError, TypeError):
                 pass
         self.image_preview.setText("Page loaded · image preview unavailable")
-
-    def _ocr_is_available(self) -> bool:
-        return bool(self._state.get("reader", {}).get("ocr", {}).get("available"))
-
-    @staticmethod
-    def _set_button_action(
-        button: QPushButton,
-        label: str,
-        callback: Callable[[], None] | None,
-        *,
-        enabled: bool,
-    ) -> None:
-        with contextlib.suppress(RuntimeError, TypeError):
-            button.clicked.disconnect()
-        button.setText(label)
-        button.setEnabled(enabled)
-        if callback is not None and enabled:
-            button.clicked.connect(lambda _checked=False, action=callback: action())
-
-    def _configure_snapshot_read_button(self) -> None:
-        button = self._snapshot_read_button
-        if button is None:
-            return
-        if self._snapshot_text_ready:
-            self._set_button_action(button, "Text ready ✓", None, enabled=False)
-        elif self._ocr_install_in_progress:
-            self._set_button_action(button, "Installing CPU OCR…", None, enabled=False)
-        elif self._ocr_is_available():
-            extraction_id = self._snapshot_attachment_extraction_id
-            callback = (
-                (lambda selected=extraction_id: self._start_ocr(selected))
-                if isinstance(extraction_id, int)
-                else None
-            )
-            self._set_button_action(
-                button,
-                "Read text" if callback is not None else "Unavailable",
-                callback,
-                enabled=callback is not None,
-            )
-        else:
-            has_image = self._snapshot_attachment_extraction_id is not None
-            self._set_button_action(
-                button,
-                "Install OCR (CPU)",
-                self._install_ocr,
-                enabled=has_image and not self._ocr_install_in_progress,
-            )
-
-    def _configure_ocr_action_buttons(self) -> None:
-        if self._ocr_install_in_progress:
-            self._set_button_action(self.ocr_button, "Installing CPU OCR…", None, enabled=False)
-        elif self._ocr_is_available():
-            self._set_button_action(
-                self.ocr_button,
-                "Run local OCR",
-                self._run_ocr,
-                enabled=self._current_extraction_id is not None,
-            )
-        else:
-            self._set_button_action(
-                self.ocr_button,
-                "Install OCR (CPU)",
-                self._install_ocr,
-                enabled=True,
-            )
-        self._configure_snapshot_read_button()
-
-    def _ocr_action(self) -> None:
-        if self._ocr_is_available():
-            self._run_ocr()
-        else:
-            self._install_ocr()
-
-    def _install_ocr(self) -> None:
-        if self._ocr_install_in_progress or self._closing:
-            return
-        self._ocr_install_in_progress = True
-        self._set_status("INSTALLING OCR")
-        self.reader_feedback.setText(
-            "Installing CPU-only PyTorch and Pix2Text into the Python environment "
-            "running L.A.R.P.Y. This may download several packages."
-        )
-        self._configure_ocr_action_buttons()
-        self.chat_page_add_bubble(
-            "assistant",
-            "Setting up local CPU OCR in this L.A.R.P.Y. environment. "
-            "You can keep using Chat while it installs.",
-        )
-        self._run_task("install_ocr", _install_ocr_cpu)
-
-    def _start_ocr(self, extraction_id: int) -> None:
-        if self._ocr_in_progress or self._closing:
-            return
-        self._ocr_in_progress = True
-        self._ocr_cancel_requested = False
-        self._set_page("chat")
-        self.ocr_button.setEnabled(False)
-        self.ocr_cancel_button.setVisible(True)
-        if self._snapshot_read_button is not None:
-            self._snapshot_read_button.setEnabled(False)
-            self._snapshot_read_button.setText("Reading locally…")
-        self._set_reader_status(
-            "Loading local OCR model and reading this crop. First use may take a little while."
-        )
-        self._set_status("READING")
-        self.chat_page_add_bubble(
-            "assistant",
-            "Reading the screenshot locally. This can take longer the first time; "
-            "chat stays available, and you can cancel the read.",
-        )
-
-        def run_ocr() -> dict[str, Any]:
-            if self._closing or self._ocr_cancel_requested:
-                raise RuntimeError("Local OCR was cancelled.")
-            return self.runtime.run_ocr(extraction_id)
-
-        self._run_task("ocr", run_ocr)
-
-    def _cancel_ocr(self) -> None:
-        if not self._ocr_in_progress:
-            return
-        self._ocr_cancel_requested = True
-        self._set_status("STOPPING OCR")
-        self._set_reader_status("Stopping local OCR…")
-        self.runtime.cancel_ocr()
-
-    def _run_ocr(self) -> None:
-        if self._current_extraction_id is None:
-            self._set_reader_status("Import or capture an image first")
-            return
-        self._start_ocr(self._current_extraction_id)
-
-    def _save_reader(self) -> None:
-        if self._current_extraction_id is None:
-            self._set_reader_status("Import or capture a page first")
-            return
-        identifier = self._current_extraction_id
-        text = self.reader_editor.toPlainText()
-        self._run_task("save_reader", lambda: self.runtime.save_extraction(identifier, text))
-
-    def _send_reader(self, mode: str) -> None:
-        if mode == "ask" and not self.reader_question.text().strip():
-            self._set_reader_status("Enter a question before choosing Ask")
-            self.reader_question.setFocus()
-            return
-        if self._current_extraction_id is None:
-            self._set_reader_status("Import or capture a page first")
-            return
-        text = self.reader_editor.toPlainText().strip()
-        if not text:
-            self._set_reader_status("Run OCR or enter text before sending")
-            return
-        question = self.reader_question.text().strip() or None
-        identifier = self._current_extraction_id
-
-        def send() -> dict[str, Any]:
-            self.runtime.update_extraction_markdown(identifier, text)
-            return self.runtime.send_extraction(identifier, mode, question)
-
-        self._run_task("send_reader", send)
-        self._set_status("SENDING PAGE")
 
     def _set_reader_status(self, message: str) -> None:
         self.reader_status.setText("SNAPSHOT")
@@ -2220,7 +2049,8 @@ class CompanionWindow(QMainWindow):
         if "error" in normalized or "attention" in normalized or "storage" in normalized:
             self.status_label.setStyleSheet("color:#e59aaa;font-size:10px;font-weight:800;")
         elif any(
-            state in normalized for state in ("think", "work", "send", "reading", "stopping ocr")
+            state in normalized
+            for state in ("think", "work", "send", "snipp", "import", "snapshot")
         ):
             self.status_label.setStyleSheet("color:#c5b2e8;font-size:10px;font-weight:800;")
         else:
@@ -2255,8 +2085,13 @@ class CompanionWindow(QMainWindow):
         event.ignore()
         if not self._closing:
             self._closing = True
-            if self._ocr_in_progress:
-                self._cancel_ocr()
+            self._capture_start_timer.stop()
+            self._stream_timer.stop()
+            mini = self._capture_mini
+            self._capture_mini = None
+            if mini is not None:
+                mini.close()
+                mini.deleteLater()
             self._set_status("CLOSING")
         if not self._workers:
             QTimer.singleShot(0, self._finish_close_if_ready)
